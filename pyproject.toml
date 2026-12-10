@@ -1,0 +1,47 @@
+[project]
+name = "xfc-core"
+version = "0.1.0"
+description = "XFileConverter core: format model, conversion planner, converter API, worker protocol, module boot"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.13"
+authors = [{ name = "XFileConverter contributors" }]
+# Must stay empty: core runs on the bare runtime Python (standard library only).
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/XFileConverter/xfc-core"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<1"]
+build-backend = "uv_build"
+
+# ---------------------------------------------------------------------------
+# XFileConverter manifest (schema 1). Reference: xfc-docs/conventions.md
+# ---------------------------------------------------------------------------
+[tool.xfc]
+schema = 1
+id = "xfc.core"
+kind = "core"
+platforms = ["linux", "macos", "windows"]
+
+# Persistent per-module settings, stored in <root>/config/xfc.core.toml.
+# [tool.xfc.config]
+# schema-version = 1
+# [tool.xfc.config.fields]
+# example = { type = "int", default = 1, label = "Example setting" }
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

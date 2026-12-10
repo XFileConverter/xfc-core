@@ -1,0 +1,8 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: e70cebc
+_src_path: gh:XFileConverter/xfc-module-template
+author: XFileConverter contributors
+description: 'XFileConverter core: format model, conversion planner, converter API,
+    worker protocol, module boot'
+kind: core
+license: MIT
