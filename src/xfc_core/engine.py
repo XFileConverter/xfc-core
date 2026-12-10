@@ -259,7 +259,7 @@ class Engine:
         job = self._new_job_dir()
         try:
             outputs, warnings = self._run_route(job, src, route, step_options, on_progress, cancel)
-            self._validate(outputs, route.steps[-1].target)
+            check_outputs(self.catalog, outputs, route.steps[-1].target)
             placed = self._place(outputs, dest, overwrite)
         finally:
             shutil.rmtree(job, ignore_errors=True)
@@ -344,29 +344,6 @@ class Engine:
             offset += len(run.steps)
         return outputs, warnings
 
-    def _validate(self, outputs: list[Path], target: str) -> None:
-        if not outputs:
-            raise OutputError("the conversion produced no output")
-        sigs = [
-            sig
-            for f in self.catalog.formats.values()
-            if self.catalog.is_a(f.id, target)
-            for sig in f.magic
-        ]
-        need = max((s.end for s in sigs), default=0)
-        for p in outputs:
-            if not p.is_file():
-                raise OutputError(f"output {p.name} is missing")
-            if p.stat().st_size == 0:
-                raise OutputError(f"output {p.name} is empty")
-            if sigs:
-                with p.open("rb") as f:
-                    head = f.read(need)
-                if not any(s.matches(head) for s in sigs):
-                    raise OutputError(
-                        f"output {p.name} is not {target} (its signature doesn't match)"
-                    )
-
     def _place(self, outputs: list[Path], dest: Path, overwrite: bool) -> list[Path]:
         if len(outputs) == 1:
             targets = [dest]
@@ -390,3 +367,22 @@ class Engine:
                 tmp.unlink(missing_ok=True)
             placed.append(final)
         return placed
+
+
+def check_outputs(catalog: Catalog, outputs: list[Path], target: str) -> None:
+    """Outputs must exist, be non-empty and, when ``target`` (or a descendant) declares
+    signatures, match one of them. Raises ``OutputError``."""
+    if not outputs:
+        raise OutputError("the conversion produced no output")
+    sigs = [s for f in catalog.formats.values() if catalog.is_a(f.id, target) for s in f.magic]
+    need = max((s.end for s in sigs), default=0)
+    for p in outputs:
+        if not p.is_file():
+            raise OutputError(f"output {p.name} is missing")
+        if p.stat().st_size == 0:
+            raise OutputError(f"output {p.name} is empty")
+        if sigs:
+            with p.open("rb") as f:
+                head = f.read(need)
+            if not any(s.matches(head) for s in sigs):
+                raise OutputError(f"output {p.name} is not {target} (its signature doesn't match)")

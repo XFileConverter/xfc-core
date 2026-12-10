@@ -35,7 +35,7 @@ Smaller choices made without asking (say if you disagree):
 
 ```
 src/xfc_core/
-├─ __init__.py        __version__, PROTOCOL_VERSION, re-exports of the public API
+├─ __init__.py        __version__, PROTOCOL_VERSION (kept light: boot imports it first)
 ├─ errors.py          XfcError hierarchy
 ├─ versions.py        Version, SpecifierSet (D7)
 ├─ manifest.py        load + validate manifests → Manifest dataclasses; `python -m xfc_core.manifest validate`
@@ -56,13 +56,14 @@ src/xfc_core/
 ├─ host.py            WorkerHandle / WorkerPool: spawn, handshake, probe, run, cancel
 ├─ transport.py       Transport interface; fused + file transports (D5)
 ├─ engine.py          Engine: detect → plan → run hops → validate → move into place
-└─ testing/           conformance suite (§10)
-   ├─ __init__.py
-   └─ samples.py
+├─ objref.py         import "package.module:Attribute" references
+├─ proc.py           pid_alive() (Windows-safe; os.kill(pid, 0) would kill there)
+└─ testing.py        conformance suite (§10)
 ```
 
-The public API is what `__init__.py` and `converter.py` export. Everything else may change in minor
-releases until 1.0.0.
+The public API is `xfc_core.converter` (for converters), `xfc_core.engine.Engine` (for entry
+points), `xfc_core.testing` (for module tests) and the errors in `xfc_core.errors`. Everything else
+may change in minor releases until 1.0.0.
 
 ---
 
@@ -110,6 +111,14 @@ Schema(fields: dict[str, Field])
 
 `path` values are stored relative to the root when they are inside it (portability). Values with
 `secret = true` are never logged or printed.
+
+**Config files** (`config.py`): `config/<id>.toml` holds `schema-version` plus only the values that
+differ from their defaults, so a changed default in a later version reaches everyone who never
+touched the setting. When a module raises its config `schema-version`, its optional
+`migrate_config(old: dict, from_version: int) -> dict`, a function in the module's top-level
+package, converts the stored values the first time the new version loads its config (boot passes
+the hook to `ModuleContext`). Without a hook, values that no longer validate are dropped with a
+warning. A file written by a *newer* schema is refused.
 
 ## 5. Formats, detection, planning
 
@@ -385,15 +394,21 @@ globals().update(conformance_tests(samples="tests/samples"))
 
 It generates pytest tests (pytest is imported lazily; core itself stays stdlib-only):
 - the manifest validates with no errors;
-- `boot worker` starts and the handshake succeeds;
-- `probe()` returns an `Availability`;
-- for each declared conversion edge with a sample file of its `from` format in `tests/samples/`:
-  run it through a real worker in a temp root that links the module under test, then check the
-  output (exists, non-empty, detected as the target; for internal targets, the object round-trips
-  through `__xfc_dump__` / `__xfc_load__`).
+- the module starts in a real worker (handshake) and its probe works; if the probe says the module
+  is unavailable here (e.g. a missing binary), the conversion tests are skipped with the reason;
+- for each declared conversion edge with a sample file of its `from` format in `tests/samples/`,
+  the edge runs through a real worker in a temp root that links the module under test. Edges into
+  an internal format are chained with the module's own edges out of it (decode → encode). Outputs
+  must exist, be non-empty and match the target's signature.
 
-Format modules get `format_conformance_tests(factory)`, which round-trips sample objects through
-both transports.
+The format and library modules the converter requires must be checkouts too: they're taken from
+`conformance_tests(modules={"fmt.raster": path})` or from sibling directories (`../xfc-format-raster`,
+the workspace layout). If one is missing, the worker tests are skipped with a message naming it.
+In CI, the reusable test workflow has to clone required format repos next to the module (follow-up).
+
+Format modules get `format_conformance_tests(factory)`: the manifest is valid, internal formats
+declare `api`, and every object from `factory()` survives each transport unchanged (dump → load →
+dump gives identical meta and buffers).
 
 ## 11. Other modules in phase 1
 
