@@ -1,6 +1,6 @@
 # xfc-core design (phase 1)
 
-Status: **draft for review**. The approved architecture is in
+Status: **accepted** (2026-12-10). All recommendations in §0 were accepted. The approved architecture is in
 [xfc-docs/architecture.md](https://xfileconverter.github.io/xfc-docs/architecture/). This document
 turns its core parts into a concrete package design. Section 0 lists the points that change or
 extend the approved plan. Each one has a recommendation and needs your decision before
@@ -233,7 +233,7 @@ class Availability:
 ### 6.3 Internal-format objects (D4)
 
 ```python
-class Raster:                                   # lives in xfc-format-raster
+class Raster:  # lives in xfc-format-raster
     def __xfc_dump__(self) -> tuple[dict, dict[str, bytes | memoryview]]: ...
     @classmethod
     def __xfc_load__(cls, meta: dict, buffers: dict[str, memoryview]) -> "Raster": ...
@@ -294,8 +294,13 @@ Command line (built by `host.py` and later by the launcher, never typed by hand)
 The shim (D1) is the only thing that knows core's location:
 
 ```python
-import sys; sys.path.insert(0, sys.argv[1]); del sys.argv[1]
-from xfc_core.boot import main; main()
+import sys
+
+sys.path.insert(0, sys.argv[1])
+del sys.argv[1]
+from xfc_core.boot import main
+
+main()
 ```
 
 Its first argument is core's `src` path. Then `main()`:
@@ -372,6 +377,7 @@ Used by every converter and format module in its tests (and so in the release wo
 ```python
 # tests/test_conformance.py in a converter repo
 from xfc_core.testing import conformance_tests
+
 globals().update(conformance_tests(samples="tests/samples"))
 ```
 
