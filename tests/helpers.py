@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import json
+import textwrap
+from pathlib import Path
 from typing import Any
 
+from xfc_core import tomlw
 from xfc_core.manifest import Manifest, expected_names, kind_of_id
+from xfc_core.root import Root
 
 
-def make_manifest(
+def make_manifest(module_id: str, **kw: Any) -> Manifest:
+    return Manifest.from_dict(manifest_data(module_id, **kw))
+
+
+def manifest_data(
     module_id: str,
     *,
     version: str = "1.0.0",
@@ -16,7 +25,7 @@ def make_manifest(
     requires: dict[str, str] | None = None,
     config: dict[str, Any] | None = None,
     extra: dict[str, Any] | None = None,
-) -> Manifest:
+) -> dict[str, Any]:
     kind = kind_of_id(module_id)
     assert kind, module_id
     repo, package = expected_names(kind, module_id)  # type: ignore[misc]
@@ -49,7 +58,42 @@ def make_manifest(
         },
         "tool": {"xfc": xfc},
     }
-    return Manifest.from_dict(data)
+    return data
+
+
+def install(
+    root: Root,
+    data: dict[str, Any],
+    *,
+    files: dict[str, str] | None = None,
+    link: Path | None = None,
+) -> Path:
+    """Write a module into ``root`` (or, with ``link``, into that directory as a linked
+    checkout) and register it as active in installed.json. ``files`` are written relative to
+    the package dir. Returns the module dir."""
+    module_id = data["tool"]["xfc"]["id"]
+    version = data["project"]["version"]
+    package = data["project"]["name"].replace("-", "_")
+    directory = link if link is not None else root.module_dir(module_id, version)
+    pkg = directory / "src" / package
+    pkg.mkdir(parents=True, exist_ok=True)
+    (directory / "pyproject.toml").write_text(tomlw.dumps(data))
+    (pkg / "__init__.py").write_text("")
+    for name, text in (files or {}).items():
+        target = pkg / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(textwrap.dedent(text))
+    installed = root.installed_file
+    state: dict[str, Any] = {"schema": 1, "modules": {}}
+    if installed.exists():
+        state = json.loads(installed.read_text())
+    active: dict[str, Any] = {"version": version, "source": "registry:test"}
+    if link is not None:
+        active = {"version": version, "source": "path", "path": root.relative(link)}
+    state["modules"][module_id] = {"active": active, "staged": None}
+    installed.parent.mkdir(parents=True, exist_ok=True)
+    installed.write_text(json.dumps(state))
+    return directory
 
 
 def fmt(fid: str, *exts: str, magic: str | list[str] | None = None, **kw: Any) -> dict[str, Any]:

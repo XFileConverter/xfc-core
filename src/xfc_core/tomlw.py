@@ -1,7 +1,7 @@
 """Minimal TOML writer (the standard library only reads TOML).
 
-Supports what config files need: a top-level table of scalars (str, int, float, bool) and lists
-of scalars, plus nested tables of the same. Output is stable (keys keep their order).
+Supports scalars (str, int, float, bool), lists of scalars, tables and arrays of tables, which
+covers config files and manifests. Output is stable (keys keep their order).
 """
 
 from __future__ import annotations
@@ -63,15 +63,26 @@ def dumps(data: Mapping[str, Any]) -> str:
     return "\n".join(lines).lstrip("\n") + "\n"
 
 
+def _is_table_array(v: Any) -> bool:
+    return isinstance(v, (list, tuple)) and bool(v) and all(isinstance(x, Mapping) for x in v)
+
+
 def _table(data: Mapping[str, Any], path: list[str], lines: list[str]) -> None:
     tables = []
     for k, v in data.items():
-        if isinstance(v, Mapping):
+        if isinstance(v, Mapping) or _is_table_array(v):
             tables.append((k, v))
         else:
             lines.append(f"{_key(k)} = {_value(v)}")
     for k, v in tables:
         sub = [*path, k]
-        lines.append("")
-        lines.append("[" + ".".join(_key(p) for p in sub) + "]")
-        _table(v, sub, lines)
+        header = ".".join(_key(p) for p in sub)
+        if isinstance(v, Mapping):
+            lines.append("")
+            lines.append(f"[{header}]")
+            _table(v, sub, lines)
+        else:
+            for item in v:
+                lines.append("")
+                lines.append(f"[[{header}]]")
+                _table(item, sub, lines)
