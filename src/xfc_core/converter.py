@@ -84,14 +84,15 @@ class Progress:
         self._emit = emit
         self._cancel = cancel or threading.Event()
         self._min_interval = min_interval
-        self._last = 0.0
+        self._last: float | None = None  # the first update is always sent
 
     def update(self, fraction: float | None = None, message: str | None = None) -> None:
         if fraction is not None:
             fraction = min(max(float(fraction), 0.0), 1.0)
         now = time.monotonic()
         final = fraction is not None and fraction >= 1.0
-        if self._emit is not None and (final or now - self._last >= self._min_interval):
+        due = self._last is None or now - self._last >= self._min_interval
+        if self._emit is not None and (final or due):
             self._last = now
             self._emit(fraction, message)
 
