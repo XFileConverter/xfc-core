@@ -141,8 +141,10 @@ Lookups: `catalog.get(id_or_alias)`, `catalog.by_extension("jpg") -> list[Format
 1. **Magic.** Read the first *N* bytes, where *N* is the furthest byte any signature looks at
    (capped at 64 KiB). Collect every format that has a matching alternative. Rank the matches:
    1. the most fixed (non-`??`) bytes;
-   2. a descendant beats its ancestor (geo+json beats json);
-   3. a format whose extension also matches;
+   2. a format whose extension matches the file name (longest extension first: `tar.gz` before `gz`);
+   3. the **more general** format (fewer ancestors). If a docx declares only the zip signature, a
+      file with that signature and no `.docx` name stays `application/zip`, which every zip
+      converter can read;
    4. format id.
 2. **Extension**, if no signature matched. If several formats share the extension, prefer one that
    declares no magic. A format that declares magic, but whose magic didn't match, is a weak
