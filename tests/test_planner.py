@@ -125,6 +125,9 @@ def test_same_format_reencode() -> None:
     assert len(r.steps) == 1 and r.steps[0].source == r.steps[0].target == PNG
     with pytest.raises(NoRouteError, match="already is"):
         build(JSONCSV).plan(CSV, CSV)
+    roundtrip = make_manifest("conv.rt", conversions=[conv(PNG, RASTER, 1), conv(RASTER, PNG, 1)])
+    r = build(roundtrip).plan(PNG, PNG)
+    assert [s.target for s in r.steps] == [RASTER, PNG] and len(r.runs) == 1
 
 
 def test_aliases_resolved() -> None:

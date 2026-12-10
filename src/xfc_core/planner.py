@@ -163,7 +163,11 @@ class Graph:
         off = _pairs(disabled)
 
         if source == target or cat.is_a(source, target):
-            return self._same_format(source, target, excluded, required, off)
+            # a re-encode: a declared self-conversion, else a round trip (png → raster → png)
+            try:
+                return self._same_format(source, target, excluded, required, off)
+            except NoRouteError:
+                pass
 
         tie = itertools.count()
         # state: (format, last module, required modules used so far)
@@ -206,6 +210,12 @@ class Graph:
                         (*path, e),
                     ),
                 )
+        if source == target or cat.is_a(source, target):
+            raise NoRouteError(
+                source,
+                target,
+                reason=f"the input already is {target}, and no module can re-encode it",
+            )
         raise NoRouteError(
             source,
             target,
