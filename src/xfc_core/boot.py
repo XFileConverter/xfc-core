@@ -1,0 +1,120 @@
+"""Process entry for every XFileConverter process (DESIGN.md §7.3, decision D1).
+
+Processes are started as::
+
+    <python> -I -c "<SHIM>" <core src> worker conv.pillow@1.4.0
+    <python> -I -c "<SHIM>" <core src> entry  entry.cli@1.0.0 -- <args>
+
+``-I`` keeps the environment and user site-packages out. The shim puts the given core on
+``sys.path`` and calls ``main()``, which reads ``XFC_ROOT`` and ``XFC_SNAPSHOT``, sets up the
+module's import paths (its ``src``, the ``src`` of the format and library modules it requires,
+and its venv's site-packages), then runs a worker or the entry point.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import site
+import sys
+from pathlib import Path
+
+SHIM = "import sys;sys.path.insert(0,sys.argv.pop(1));from xfc_core.boot import main;main()"
+
+
+def core_src() -> Path:
+    """The ``src`` directory of the running core (what a host passes to its workers)."""
+    return Path(__file__).resolve().parent.parent
+
+
+def command(python: Path | str, mode: str, ref: str, args: list[str] | None = None) -> list[str]:
+    """The command line that starts ``ref`` (``id@version``) in ``mode`` with this core."""
+    if mode not in ("worker", "entry"):
+        raise ValueError(f"unknown boot mode {mode!r}")
+    cmd = [str(python), "-I", "-c", SHIM, str(core_src()), mode, ref]
+    if args:
+        cmd += ["--", *args]
+    return cmd
+
+
+def setup_paths(module, modules) -> None:  # type: ignore[no-untyped-def]
+    """Import paths for ``module``: its src, its shared requirements' src, its venv."""
+    paths = [module.src_dir] + [m.src_dir for m in modules.shared_requirements(module.id)]
+    for p in reversed(paths):
+        if str(p) not in sys.path:
+            sys.path.insert(1, str(p))  # after core (index 0): a module can't shadow core
+    sp = module.site_packages()
+    if sp is not None:
+        site.addsitedir(str(sp))  # appends, and processes .pth files
+
+
+def _setup_logging(mode: str, root, module_id: str) -> None:  # type: ignore[no-untyped-def]
+    level = os.environ.get("XFC_LOG_LEVEL", "INFO").upper()
+    handlers: list[logging.Handler]
+    if mode == "worker":
+        # stderr is collected by the host and forwarded to its log
+        handlers = [logging.StreamHandler(sys.stderr)]
+        fmt = "%(levelname)s %(name)s: %(message)s"
+    else:
+        root.logs_dir.mkdir(parents=True, exist_ok=True)
+        handlers = [logging.FileHandler(root.logs_dir / f"{module_id}.log", encoding="utf-8")]
+        fmt = "%(asctime)s %(process)d %(levelname)s %(name)s: %(message)s"
+    logging.basicConfig(level=level, format=fmt, handlers=handlers, force=True)
+
+
+def _migrate_hook(package: str):  # type: ignore[no-untyped-def]
+    try:
+        mod = __import__(package)
+    except ImportError:
+        return None
+    return getattr(mod, "migrate_config", None)
+
+
+def main(argv: list[str] | None = None) -> None:
+    from .context import ModuleContext
+    from .errors import XfcError
+    from .modules import ModuleSet
+    from .objref import import_object
+    from .root import Root
+    from .state import Snapshot
+
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) < 2 or args[0] not in ("worker", "entry"):
+        sys.exit("usage: boot (worker|entry) <module-id>@<version> [-- args]")
+    mode, ref, rest = args[0], args[1], args[2:]
+    if rest and rest[0] == "--":
+        rest = rest[1:]
+    module_id, _, version = ref.partition("@")
+
+    try:
+        root = Root.from_env()
+        snapshot = Snapshot.from_env(root)
+        record = snapshot.get(module_id)
+        if version and record.version != version:
+            raise XfcError(f"{ref} requested, but the snapshot has {module_id}@{record.version}")
+        modules = ModuleSet.load(snapshot)
+        module = modules.get(module_id)
+        setup_paths(module, modules)
+        _setup_logging(mode, root, module_id)
+        manifest = module.manifest
+        ctx = ModuleContext(root, manifest, _migrate_hook(manifest.package))
+
+        if mode == "worker":
+            from .worker import serve
+
+            if manifest.kind != "converter":
+                raise XfcError(f"{module_id} is a {manifest.kind} module, not a converter")
+            format_api = {f.id: f.api for f in modules.catalog if f.internal and f.api}
+            sys.exit(serve(ctx, manifest, format_api))
+
+        if manifest.entrypoint is None:
+            raise XfcError(f"{module_id} is not an entry point")
+        target = import_object(manifest.entrypoint.target)
+        sys.argv = [manifest.entrypoint.launcher, *rest]
+        sys.exit(target(rest))
+    except XfcError as e:
+        sys.exit(f"xfc: {e}")
+
+
+if __name__ == "__main__":  # pragma: no cover - always started through the shim
+    main()
