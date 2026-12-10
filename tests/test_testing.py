@@ -46,6 +46,9 @@ def test_find_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert found == {"fmt.blob": (ws / "xfc-format-blob").resolve()} and missing == []
     found, missing = find_requirements(load_manifest(mod), tmp_path / "elsewhere" / "x")
     assert missing == ["fmt.blob"]
+    monkeypatch.setenv("XFC_MODULE_DIRS", str(ws))
+    found, missing = find_requirements(load_manifest(mod), tmp_path / "elsewhere" / "x")
+    assert found == {"fmt.blob": (ws / "xfc-format-blob").resolve()} and missing == []
 
 
 def test_conformance_suite(tmp_path: Path, pytester: pytest.Pytester) -> None:

@@ -404,7 +404,7 @@ It generates pytest tests (pytest is imported lazily; core itself stays stdlib-o
 The format and library modules the converter requires must be checkouts too: they're taken from
 `conformance_tests(modules={"fmt.raster": path})` or from sibling directories (`../xfc-format-raster`,
 the workspace layout). If one is missing, the worker tests are skipped with a message naming it.
-In CI, the reusable test workflow has to clone required format repos next to the module (follow-up).
+In CI, the reusable test workflow clones them and lists their directory in `XFC_MODULE_DIRS`.
 
 Format modules get `format_conformance_tests(factory)`: the manifest is valid, internal formats
 declare `api`, and every object from `factory()` survives each transport unchanged (dump → load →

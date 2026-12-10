@@ -12,8 +12,9 @@ file of the source format. Conversions into an internal format are chained with 
 own conversions out of it (decode → encode). Outputs must exist, be non-empty and match the
 target's signature.
 
-Format and library modules the module requires are taken from ``modules={id: path}`` or from
-sibling checkouts (``../xfc-format-raster``). If one can't be found, the worker tests are skipped.
+Format and library modules the module requires are taken from ``modules={id: path}``, from the
+directories in ``XFC_MODULE_DIRS`` (CI clones them there), or from sibling checkouts
+(``../xfc-format-raster``). If one can't be found, the worker tests are skipped.
 
 In a format repo::
 
@@ -27,6 +28,7 @@ pytest is imported only when these functions are called; core itself stays stdli
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +44,8 @@ from .state import INSTALLED_SCHEMA, Snapshot
 from .transport import FileTransport
 
 SHARED = ("format", "library")
+ENV_MODULE_DIRS = "XFC_MODULE_DIRS"
+"""Directories (os.pathsep-separated) holding checkouts of required modules, e.g. in CI."""
 
 
 def find_module_dir(start: Path | None = None) -> Path:
@@ -74,6 +78,9 @@ def find_requirements(
                 continue
             repo, _ = expected_names(kind, req_id)  # type: ignore[misc]
             candidates = [Path(explicit[req_id])] if explicit and req_id in explicit else []
+            for d in os.environ.get(ENV_MODULE_DIRS, "").split(os.pathsep):
+                if d:
+                    candidates.append(Path(d) / repo)
             candidates.append(module_dir.parent / repo)
             d = next((c for c in candidates if (c / "pyproject.toml").is_file()), None)
             if d is None:
