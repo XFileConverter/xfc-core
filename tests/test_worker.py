@@ -111,7 +111,7 @@ def test_fused_run(env) -> None:  # type: ignore[no-untyped-def]
     progress: list = []
     req = request(tmp, [step(A, BLOB, 1, None), step(BLOB, B, 2, out)], {"path": str(a_file(tmp))})
     res = pool.get(modules.get("conv.fake")).run(req, lambda s, f, m: progress.append((s, f, m)))
-    assert res["outputs"] == [str(out)] and out.read_text() == "AA HELLO"
+    assert res["outputs"] == [str(out)] and out.read_text() == "BB:AA HELLO"
     assert (1, 1.0, "done") in progress
 
 
@@ -123,7 +123,7 @@ def test_object_across_runs_file_transport(env) -> None:  # type: ignore[no-unty
     assert desc["transport"] == "file" and desc["format"] == BLOB and desc["meta"] == {"length": 4}
     out = tmp / "o.b"
     res2 = w.run(request(tmp, [step(BLOB, B, 2, out)], {"object": desc}, "r2"))
-    assert out.read_text() == "AA X" and res2["warnings"] == []
+    assert out.read_text() == "BB:AA X" and res2["warnings"] == []
 
 
 def test_warnings_and_multi_output(env) -> None:  # type: ignore[no-untyped-def]
@@ -153,7 +153,7 @@ def test_stray_output_does_not_break_protocol(env) -> None:  # type: ignore[no-u
     w = pool.get(modules.get("conv.fake"))
     out = tmp / "p.b"
     w.run(request(tmp, [step(A, B, 0, out, mode="print")], {"path": str(a_file(tmp))}))
-    assert out.read_text() == "AA HELLO"
+    assert out.read_text() == "BB:AA HELLO"
     w.stop()
     assert "stray output" in w.stderr_tail and "native stray output" in w.stderr_tail
 

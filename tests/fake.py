@@ -1,8 +1,8 @@
 """A fake install root with stdlib-only test modules, for worker and engine tests.
 
 - ``fmt.blob`` defines the internal format ``xfc/blob`` (class ``Blob``: text in one buffer).
-- ``conv.fake`` converts text/x-a → text/x-b (upper-case), and both through ``xfc/blob``. Its
-  ``mode`` option picks a behaviour: ok, fail, crash, print, slow, hang, multi, empty, wrong.
+- ``conv.fake`` converts text/x-a → text/x-b ("BB:" + upper-case), also through ``xfc/blob``.
+  Its ``mode`` option picks a behaviour: ok, fail, crash, print, slow, hang, multi, empty, wrong.
 - ``conv.other`` decodes text/x-c → xfc/blob, so routes c → b cross modules.
 """
 
@@ -84,11 +84,11 @@ class Plugin(Converter):
         if mode == "wrong":
             job.output.write_text("not the target format")
             return Result()
-        job.output.write_text(text.upper())
+        job.output.write_text("BB:" + text.upper())  # text/x-b files start with "BB"
         progress.update(1.0, "done")
         if mode == "multi":
             extra = job.output_dir / "page2.b"
-            extra.write_text("PAGE 2")
+            extra.write_text("BB:PAGE 2")
             return Result(outputs=[job.output, extra], warnings=["two pages"])
         return Result(warnings=["fake warning"] if text == "warn" else [])
 """
