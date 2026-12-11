@@ -1,6 +1,6 @@
 [project]
 name = "xfc-core"
-version = "0.2.0"
+version = "0.3.0"
 description = "XFileConverter core: format model, conversion planner, converter API, worker protocol, module boot"
 readme = "README.md"
 license = "MIT"
