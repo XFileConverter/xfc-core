@@ -5,11 +5,16 @@ Processes are started as::
     <python> -I -c "<SHIM>" <core src> worker conv.pillow@1.4.0
     <python> -I -c "<SHIM>" <core src> entry  entry.cli@1.0.0 -- <args>
     <python> -I -c "<SHIM>" <core src> check  conv.pillow@1.4.0
+    <python> -I -c "<SHIM>" <core src> config conv.pillow@1.4.0
 
 ``check`` sets up the paths and imports the module's code objects (converter class, entry
 target, internal-format APIs, package), then exits 0; the manager uses it to probe a staged
-version that isn't a converter. An ``entry`` process registers itself as a running instance
-(``xfc_core.instances``) for its whole life.
+version that isn't a converter. ``config`` loads the module's settings with its own
+``migrate_config`` hook, which migrates and saves settings stored by an older schema version;
+programs that show or change other modules' settings (``xfc config``) run it first, because only
+the module's own process can import its hook (``xfc_core.config.migrate_in_module``).
+An ``entry`` process registers itself as a running instance (``xfc_core.instances``) for its
+whole life.
 
 An ``entry`` process exits with ``EXIT_CRASH`` (70) when its target can't be imported or raises
 an exception that isn't an ``XfcError``; the traceback goes to stderr and to the module's log.
@@ -31,7 +36,7 @@ import sys
 from pathlib import Path
 
 SHIM = "import sys;sys.path.insert(0,sys.argv.pop(1));from xfc_core.boot import main;main()"
-MODES = ("worker", "entry", "check")
+MODES = ("worker", "entry", "check", "config")
 EXIT_CRASH = 70  # EX_SOFTWARE: the entry point crashed (not an ordinary error)
 
 
@@ -51,20 +56,24 @@ def command(python: Path | str, mode: str, ref: str, args: list[str] | None = No
 
 
 def setup_paths(module, modules) -> None:  # type: ignore[no-untyped-def]
-    """Import paths for ``module``: its src, its shared requirements' src, its venv."""
-    paths = [module.src_dir] + [m.src_dir for m in modules.shared_requirements(module.id)]
+    """Import paths for ``module``: its src, its shared requirements' src, its venv, then the
+    venvs of its shared requirements (format and library modules with Python dependencies of
+    their own). Where two venvs hold the same package, the module's own version wins."""
+    shared = modules.shared_requirements(module.id)
+    paths = [module.src_dir] + [m.src_dir for m in shared]
     for p in reversed(paths):
         if str(p) not in sys.path:
             sys.path.insert(1, str(p))  # after core (index 0): a module can't shadow core
-    sp = module.site_packages()
-    if sp is not None:
-        site.addsitedir(str(sp))  # appends, and processes .pth files
+    for m in (module, *shared):
+        sp = m.site_packages()
+        if sp is not None and str(sp) not in sys.path:
+            site.addsitedir(str(sp))  # appends, and processes .pth files
 
 
 def _setup_logging(mode: str, root, module_id: str) -> None:  # type: ignore[no-untyped-def]
     level = os.environ.get("XFC_LOG_LEVEL", "INFO").upper()
     handlers: list[logging.Handler]
-    if mode in ("worker", "check"):
+    if mode in ("worker", "check", "config"):
         # stderr is collected by the host and forwarded to its log
         handlers = [logging.StreamHandler(sys.stderr)]
         fmt = "%(levelname)s %(name)s: %(message)s"
@@ -122,6 +131,12 @@ def main(argv: list[str] | None = None) -> None:
 
         if mode == "check":
             sys.exit(check(manifest, modules))
+
+        if mode == "config":
+            from .config import load_config
+
+            load_config(root, manifest, ctx.migrate)
+            sys.exit(0)
 
         if manifest.entrypoint is None:
             raise XfcError(f"{module_id} is not an entry point")

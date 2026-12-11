@@ -26,6 +26,7 @@ _SAFE = re.compile(r"[^A-Za-z0-9_.-]")
 
 
 def dump_object(obj: Any) -> tuple[dict[str, Any], dict[str, bytes | memoryview]]:
+    """``obj.__xfc_dump__()``, checked: (JSON-compatible meta, named buffers)."""
     dump = getattr(obj, "__xfc_dump__", None)
     if dump is None:
         raise TypeError(f"{type(obj).__name__} has no __xfc_dump__(); it can't leave its process")
@@ -36,6 +37,8 @@ def dump_object(obj: Any) -> tuple[dict[str, Any], dict[str, bytes | memoryview]
 
 
 class Transport(ABC):
+    """A way of moving internal-format objects between processes (by descriptor)."""
+
     name: str
 
     @abstractmethod
@@ -85,6 +88,7 @@ TRANSPORTS: dict[str, Transport] = {t.name: t for t in (FileTransport(),)}
 
 
 def get_transport(name: str) -> Transport:
+    """The transport named in a descriptor (``ProtocolError`` if unknown)."""
     try:
         return TRANSPORTS[name]
     except KeyError:

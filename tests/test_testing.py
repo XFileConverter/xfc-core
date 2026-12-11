@@ -95,3 +95,40 @@ globals().update(tests)
     )
     result = pytester.runpytest_inprocess("-p", "no:cacheprovider")
     result.assert_outcomes(passed=3)
+
+
+def test_conformance_objects_and_decoder_only(tmp_path: Path, pytester: pytest.Pytester) -> None:
+    ws = workspace(tmp_path)
+    pytester.makepyfile(
+        test_conformance=f"""
+from xfc_core.testing import conformance_tests
+
+def blobs():
+    from xfc_format_blob import Blob  # importable inside the test: from the requirement's src
+
+    return [Blob("one"), Blob("two")]
+
+globals().update(
+    conformance_tests(module_dir={str(ws / "xfc-conv-fake")!r}, objects={{"xfc/blob": blobs}})
+)
+"""
+    )
+    result = pytester.runpytest_inprocess("-v", "-p", "no:cacheprovider")
+    result.assert_outcomes(passed=5, skipped=1)
+    assert "objects: xfc/blob > text/x-b" in result.stdout.str()
+
+
+def test_conversion_cases_decoder_only(tmp_path: Path) -> None:
+    from fake import make_root
+
+    from xfc_core.modules import ModuleSet
+    from xfc_core.state import Snapshot
+    from xfc_core.testing import conversion_cases
+
+    root, _ = make_root(tmp_path)
+    modules = ModuleSet.load(Snapshot.from_installed(root))
+    samples = tmp_path / "samples"
+    samples.mkdir()
+    (samples / "x.c").write_text("hello")
+    cases = conversion_cases(modules.get("conv.other").manifest, modules.catalog, samples)
+    assert [c.id for c in cases] == ["x.c: text/x-c > xfc/blob"]

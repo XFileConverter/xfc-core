@@ -11,6 +11,10 @@ from .formats import Catalog, Format
 
 @dataclass(frozen=True)
 class Detection:
+    """A detected format: its id, how it was found (``magic``, ``extension`` or ``hint``) and every
+    plausible candidate, best first.
+    """
+
     format: str
     method: str  # "magic" | "extension" | "hint"
     candidates: tuple[str, ...] = ()  # every plausible format, best first

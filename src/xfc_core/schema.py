@@ -38,6 +38,10 @@ def _type_ok(typ: str, value: Any) -> bool:
 
 @dataclass(frozen=True)
 class Field:
+    """One option or setting field: ``type`` (str, path, int, float, bool, enum), ``default``,
+    display ``label``/``help``, bounds, enum ``choices``, and ``secret`` (masked in display).
+    """
+
     name: str
     type: str
     default: Any
@@ -120,6 +124,7 @@ class Field:
         return self.coerce(value)
 
     def describe(self) -> dict[str, Any]:
+        """The field as a JSON-compatible dict (for UIs and ``xfc routes``)."""
         out: dict[str, Any] = {"name": self.name, "type": self.type, "default": self.default}
         for key in ("label", "help", "min", "max"):
             if getattr(self, key) not in ("", None):
@@ -133,10 +138,13 @@ class Field:
 
 @dataclass(frozen=True)
 class Schema:
+    """A set of fields: the options of a conversion or the settings of a module."""
+
     fields: Mapping[str, Field] = field(default_factory=dict)
 
     @classmethod
     def from_specs(cls, specs: Mapping[str, Mapping[str, Any]] | None) -> Schema:
+        """Build from the manifest's field tables (``{name: {type, default, …}}``)."""
         return cls({name: Field.from_spec(name, spec) for name, spec in (specs or {}).items()})
 
     def __contains__(self, name: object) -> bool:
@@ -146,6 +154,7 @@ class Schema:
         return bool(self.fields)
 
     def defaults(self) -> dict[str, Any]:
+        """``{name: default}`` of every field."""
         return {name: f.default for name, f in self.fields.items()}
 
     def validate(self, values: Mapping[str, Any], *, allow_unknown: bool = False) -> dict[str, Any]:
@@ -169,17 +178,24 @@ class Schema:
         return out
 
     def parse(self, key: str, text: str) -> Any:
+        """Parse the text a user typed for field ``key`` (``SchemaError`` if invalid or unknown)."""
         f = self.fields.get(key)
         if f is None:
             raise SchemaError({key: "unknown setting"})
         return f.parse(text)
 
     def describe(self) -> list[dict[str, Any]]:
+        """Every field as ``Field.describe()``, in declaration order."""
         return [f.describe() for f in self.fields.values()]
 
     def redact(self, values: Mapping[str, Any]) -> dict[str, Any]:
-        """Copy of ``values`` with secret fields masked, for logs and display."""
+        """Copy of ``values`` with secret fields masked, for logs and display. References
+        (``secret:NAME``, ``env:NAME``…) are shown: they aren't secret themselves."""
+        from .secrets import is_reference
+
         return {
-            k: ("***" if (f := self.fields.get(k)) and f.secret and v else v)
+            k: (
+                "***" if (f := self.fields.get(k)) and f.secret and v and not is_reference(v) else v
+            )
             for k, v in values.items()
         }

@@ -9,8 +9,18 @@ In a converter repo, ``tests/test_conformance.py``::
 This generates pytest tests that check the manifest, start the module in a real worker inside a
 temporary root, probe it, and run every declared conversion for which ``tests/samples/`` holds a
 file of the source format. Conversions into an internal format are chained with this module's
-own conversions out of it (decode → encode). Outputs must exist, be non-empty and match the
-target's signature.
+own conversions out of it (decode → encode); a module that only decodes is checked on the object
+it returns. Outputs must exist, be non-empty and match the target's signature.
+
+Conversions *from* an internal format (encoders) need input objects: pass a factory per format,
+called inside the test once the required format modules are importable::
+
+    def rasters():
+        from xfc_format_raster import Raster
+
+        return [Raster.single(2, 2, "RGB", bytes(12))]
+
+    globals().update(conformance_tests(objects={"xfc/raster": rasters}))
 
 Format and library modules the module requires are taken from ``modules={id: path}``, from the
 directories in ``XFC_MODULE_DIRS`` (CI clones them there), or from sibling checkouts
@@ -93,18 +103,27 @@ def find_requirements(
 
 @dataclass(frozen=True)
 class Case:
-    sample: Path
+    """One conformance conversion: a sample file (or, with ``sample=None``, the objects of the
+    ``objects`` factory for the first step's internal source format) along ``steps``."""
+
+    sample: Path | None
     steps: tuple[tuple[str, str, int], ...]  # (source, target, conversion index)
 
     @property
     def id(self) -> str:
         chain = " > ".join([self.steps[0][0], *(t for _, t, _ in self.steps)])
-        return f"{self.sample.name}: {chain}"
+        return f"{self.sample.name if self.sample else 'objects'}: {chain}"
 
 
-def conversion_cases(manifest: Manifest, catalog: Catalog, samples_dir: Path) -> list[Case]:
+def conversion_cases(
+    manifest: Manifest,
+    catalog: Catalog,
+    samples_dir: Path,
+    object_formats: Iterable[str] = (),
+) -> list[Case]:
     """Every declared edge with a sample of its source format; edges into an internal format are
-    completed with this module's edges out of it."""
+    completed with this module's edges out of it (or end in the object, if there are none).
+    Edges out of an internal format in ``object_formats`` get one case each, fed by objects."""
     samples: dict[str, list[Path]] = {}
     if samples_dir.is_dir():
         for p in sorted(samples_dir.iterdir()):
@@ -124,9 +143,12 @@ def conversion_cases(manifest: Manifest, catalog: Catalog, samples_dir: Path) ->
         f = catalog.formats.get(fid)
         return bool(f and f.internal)
 
+    with_objects = set(object_formats)
     cases: list[Case] = []
     for src, dst, idx in edges:
         if internal(src):
+            if src in with_objects and not internal(dst):
+                cases.append(Case(None, ((src, dst, idx),)))
             continue
         for sample in samples.get(src, []):
             if not internal(dst):
@@ -135,6 +157,8 @@ def conversion_cases(manifest: Manifest, catalog: Catalog, samples_dir: Path) ->
             outs = [(s, t, i) for s, t, i in edges if s == dst and not internal(t)]
             for out in outs:
                 cases.append(Case(sample, ((src, dst, idx), out)))
+            if not outs:  # a decoder only: check the object it returns
+                cases.append(Case(sample, ((src, dst, idx),)))
     return cases
 
 
@@ -156,8 +180,15 @@ def conformance_tests(
     samples: str | Path = "tests/samples",
     module_dir: str | Path | None = None,
     modules: Mapping[str, str | Path] | None = None,
+    objects: Mapping[str, Callable[[], Iterable[Any]]] | None = None,
 ) -> dict[str, Any]:
-    """Generate the conformance tests for a converter module. See the module docstring."""
+    """Generate the conformance tests for a converter module. See the module docstring.
+
+    ``samples``: folder of sample files (relative to the module). ``module_dir``: the module
+    checkout (default: found from the working directory). ``modules``: checkouts of required
+    format/library modules ``{id: path}``. ``objects``: ``{internal format id: factory}`` giving
+    input objects for conversions out of that format.
+    """
     import pytest
 
     mdir = Path(module_dir).resolve() if module_dir else find_module_dir()
@@ -166,7 +197,8 @@ def conformance_tests(
     explicit = {k: Path(v) for k, v in (modules or {}).items()}
     requirements, missing = find_requirements(manifest, mdir, explicit)
     catalog = Catalog.build([manifest, *(load_manifest(d) for d in requirements.values())])
-    cases = conversion_cases(manifest, catalog, samples_dir)
+    factories = dict(objects or {})
+    cases = conversion_cases(manifest, catalog, samples_dir, factories)
 
     @pytest.fixture(scope="module")
     def xfc_engine(tmp_path_factory: Any) -> Iterable[Engine]:
@@ -193,6 +225,17 @@ def conformance_tests(
     def test_xfc_conversion(xfc_engine: Engine, case: Case | None, tmp_path: Path) -> None:
         if case is None:
             pytest.skip(f"no sample in {samples_dir} matches a declared conversion")
+        inputs: list[dict[str, Any]]
+        if case.sample is not None:
+            inputs = [{"path": str(case.sample)}]
+        else:
+            src = case.steps[0][0]
+            produced = _call_factory(factories[src], requirements)
+            assert produced, f"the objects factory for {src} returned nothing"
+            inputs = [
+                {"object": FileTransport().dump(obj, src, tmp_path / f"in{n}")}
+                for n, obj in enumerate(produced)
+            ]
         a = xfc_engine.probe(manifest.id)
         if not a.ok:
             pytest.skip(f"{manifest.id} is unavailable here: {a.reason}")
@@ -215,24 +258,29 @@ def conformance_tests(
                 }
             )
         worker = xfc_engine.pool.get(xfc_engine.modules.get(manifest.id))
-        result = worker.run(
-            {
-                "steps": steps,
-                "input": {"path": str(case.sample)},
-                "output_dir": str(tmp_path / "extra"),
-                "workdir": str(tmp_path / "work"),
-                "object_dir": str(tmp_path / "object"),
-                "transport": "file",
-            }
-        )
         final = case.steps[-1][1]
-        if "object" in result:
-            desc = result["object"]
-            assert desc["format"] == final
-            for buf in desc["buffers"]:
-                assert Path(buf["path"]).stat().st_size == buf["size"]
-        else:
-            check_outputs(xfc_engine.catalog, [Path(p) for p in result["outputs"]], final)
+        for n, inp in enumerate(inputs):
+            for step in steps:
+                if step["output"]:
+                    out = Path(step["output"])
+                    step["output"] = str(out.with_name(f"{out.stem.split('-')[0]}-{n}{out.suffix}"))
+            result = worker.run(
+                {
+                    "steps": steps,
+                    "input": inp,
+                    "output_dir": str(tmp_path / f"extra{n}"),
+                    "workdir": str(tmp_path / f"work{n}"),
+                    "object_dir": str(tmp_path / f"object{n}"),
+                    "transport": "file",
+                }
+            )
+            if "object" in result:
+                desc = result["object"]
+                assert desc["format"] == final
+                for buf in desc["buffers"]:
+                    assert Path(buf["path"]).stat().st_size == buf["size"]
+            else:
+                check_outputs(xfc_engine.catalog, [Path(p) for p in result["outputs"]], final)
 
     return {
         "xfc_engine": xfc_engine,
@@ -240,6 +288,23 @@ def conformance_tests(
         "test_xfc_probe": test_xfc_probe,
         "test_xfc_conversion": test_xfc_conversion,
     }
+
+
+def _call_factory(
+    factory: Callable[[], Iterable[Any]], requirements: Mapping[str, Path]
+) -> list[Any]:
+    """Call an objects factory with the required modules' ``src`` on ``sys.path`` (so it can
+    import their API classes even when they aren't installed in the test environment)."""
+    import sys
+
+    added = [str(d / "src") for d in requirements.values() if str(d / "src") not in sys.path]
+    sys.path[:0] = added
+    try:
+        return list(factory())
+    finally:
+        for p in added:
+            if p in sys.path:
+                sys.path.remove(p)
 
 
 def _dump_bytes(obj: Any) -> tuple[Any, dict[str, bytes]]:

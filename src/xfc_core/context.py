@@ -17,6 +17,12 @@ from .root import Root
 
 @dataclass
 class ModuleContext:
+    """What core gives a module at runtime: converters get it as ``self.ctx``.
+
+    ``root`` is the installation, ``manifest`` the module's parsed manifest, ``migrate`` its
+    ``migrate_config`` hook (if any). Settings, folders and the logger are created on first use.
+    """
+
     root: Root
     manifest: Manifest
     migrate: MigrateHook | None = None
@@ -33,6 +39,21 @@ class ModuleContext:
     def config(self) -> Mapping[str, Any]:
         """The module's validated config (read-only; defaults filled in)."""
         return MappingProxyType(load_config(self.root, self.manifest, self.migrate))
+
+    def secret(self, key: str) -> str | None:
+        """The value of the setting ``key`` with a secret reference (``secret:NAME``,
+        ``env:NAME``, ``file:PATH``, ``keyring:NAME``) resolved; see ``xfc_core.secrets``.
+        None when the setting is empty. Raises ``ConfigError`` if a reference can't be
+        resolved or the module has no such setting."""
+        from .errors import ConfigError
+        from .secrets import resolve
+
+        if key not in self.config:
+            raise ConfigError(f"{self.module_id} has no setting {key!r}")
+        value = self.config[key]
+        if value in (None, ""):
+            return None
+        return resolve(str(value), self.root)
 
     @cached_property
     def data_dir(self) -> Path:

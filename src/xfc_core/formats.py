@@ -19,6 +19,10 @@ MAX_HEAD = 64 * 1024
 
 @dataclass(frozen=True)
 class Format:
+    """A format as the catalog knows it: the declarations of every module merged (extensions,
+    signatures and aliases are combined; ``declared_by`` lists the modules).
+    """
+
     id: str
     label: str = ""
     category: str = ""
@@ -40,6 +44,8 @@ class Format:
 
 @dataclass(frozen=True)
 class CatalogWarning:
+    """A conflict found while merging format declarations (e.g. different labels or parents)."""
+
     format: str
     message: str
 
@@ -53,6 +59,10 @@ def _union(a: tuple, b: Iterable) -> tuple:
 
 @dataclass
 class Catalog:
+    """All formats known in a set of modules, with alias resolution and lookup by extension. Built
+    with ``Catalog.build(manifests)``.
+    """
+
     formats: dict[str, Format] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)  # alias -> canonical id
     warnings: list[CatalogWarning] = field(default_factory=list)
@@ -61,6 +71,9 @@ class Catalog:
 
     @classmethod
     def build(cls, manifests: Iterable[Manifest]) -> Catalog:
+        """Merge the ``[[tool.xfc.formats]]`` declarations of ``manifests`` (conflicts become
+        ``warnings``).
+        """
         cat = cls()
         ordered = sorted(manifests, key=lambda m: m.id)
         for m in ordered:
@@ -177,6 +190,7 @@ class Catalog:
         return None
 
     def get(self, id_or_alias: str) -> Format:
+        """The format for an id or alias; ``KeyError`` if unknown."""
         return self.formats[self.resolve(id_or_alias)]  # type: ignore[index]
 
     def find(self, text: str) -> Format:
@@ -202,6 +216,7 @@ class Catalog:
         return len(self.formats)
 
     def by_extension(self, ext: str) -> list[Format]:
+        """Formats that use the extension (with or without dot, any case), sorted by id."""
         e = ext.strip().lower().lstrip(".")
         return sorted((f for f in self.formats.values() if e in f.extensions), key=lambda f: f.id)
 
@@ -219,6 +234,7 @@ class Catalog:
         return fid == other or other in self.ancestors(fid)
 
     def depth(self, fid: str) -> int:
+        """Number of ancestors (``parent`` chain): more specific formats are deeper."""
         return len(self.ancestors(fid))
 
     @property

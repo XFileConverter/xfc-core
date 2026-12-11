@@ -37,6 +37,9 @@ class Availability:
 
     @classmethod
     def unavailable(cls, reason: str) -> Availability:
+        """The module can't work here; ``reason`` is shown to the user and the planner routes around
+        it.
+        """
         return cls(False, reason)
 
 
@@ -63,6 +66,10 @@ class Job:
 
 @dataclass
 class Result:
+    """What ``convert()`` returns: the files it wrote (``outputs``, default ``[job.output]``), or
+    ``object`` for an internal target, plus ``warnings`` shown to the user.
+    """
+
     outputs: list[Path] = field(default_factory=list)  # files written (default: [job.output])
     object: Any = None  # internal-format object, when the target is internal
     warnings: list[str] = field(default_factory=list)
@@ -87,6 +94,9 @@ class Progress:
         self._last: float | None = None  # the first update is always sent
 
     def update(self, fraction: float | None = None, message: str | None = None) -> None:
+        """Report progress of this step: ``fraction`` in 0..1 (None: unknown) and an optional
+        message. Throttled; a final 1.0 is always sent.
+        """
         if fraction is not None:
             fraction = min(max(float(fraction), 0.0), 1.0)
         now = time.monotonic()
@@ -97,6 +107,7 @@ class Progress:
             self._emit(fraction, message)
 
     def check(self) -> None:
+        """Raise ``Cancelled`` if the user cancelled. Call it regularly in long loops."""
         if self._cancel.is_set():
             raise Cancelled("cancelled")
 
@@ -106,6 +117,12 @@ class Progress:
 
 
 class Converter(ABC):
+    """Base class of every converter (named by ``[tool.xfc.converter] entry``).
+
+    Created once per worker with the module's ``ModuleContext`` as ``self.ctx``; ``convert()`` is
+    then called for each step of each job, one at a time.
+    """
+
     def __init__(self, ctx: ModuleContext) -> None:
         self.ctx = ctx
 

@@ -43,6 +43,11 @@ log = logging.getLogger("xfc.core.engine")
 
 @dataclass(frozen=True)
 class ProgressEvent:
+    """Progress of a running conversion, passed to ``on_progress``: the step index, number of steps,
+    the step's fraction and message, and the module doing it. ``overall`` is the fraction of the
+    whole route.
+    """
+
     step: int  # index in route.steps
     steps: int
     fraction: float | None  # of this step
@@ -58,6 +63,10 @@ class ProgressEvent:
 
 @dataclass
 class ConversionReport:
+    """Result of ``Engine.convert()``: input, detection, target, the route used, the output files,
+    warnings and duration.
+    """
+
     input: Path
     detection: Detection
     target: str
@@ -68,6 +77,14 @@ class ConversionReport:
 
 
 class Engine:
+    """Converts files inside a root: detects formats, plans routes, runs them in worker processes
+    and places the outputs.
+
+    Entry points create one per session (``with Engine(root) as engine:``); it keeps workers alive
+    between conversions. ``snapshot`` defaults to the process's snapshot (``XFC_SNAPSHOT``, else the
+    installed state); ``python`` to the root's runtime.
+    """
+
     def __init__(
         self, root: Root, snapshot: Snapshot | None = None, python: Path | None = None
     ) -> None:
@@ -90,6 +107,7 @@ class Engine:
         self.close()
 
     def close(self) -> None:
+        """Stop the workers and remove this engine's snapshot file."""
         self.pool.close()
         self.snapshot_file.unlink(missing_ok=True)
 
@@ -143,6 +161,7 @@ class Engine:
             return self._probes[module_id]
 
     def detect(self, path: Path, hint: str | None = None) -> Detection:
+        """Detect the format of ``path``; ``hint`` (id, alias or extension) overrides detection."""
         return detect(path, self.catalog, hint)
 
     def plan(
@@ -215,6 +234,7 @@ class Engine:
         return fmt.extensions[0] if fmt.extensions else "out"
 
     def default_output(self, src: Path, target: str, directory: Path | None = None) -> Path:
+        """``<directory or src's folder>/<src stem>.<target's first extension>``."""
         fmt = self.catalog.get(target)
         return (directory or src.parent) / f"{src.stem}.{self._ext(fmt)}"
 

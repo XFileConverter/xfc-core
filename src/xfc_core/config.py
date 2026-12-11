@@ -4,14 +4,18 @@
 The file holds ``schema-version`` plus the values the user set. When a module raises its
 ``schema-version``, its optional hook ``migrate_config(old: dict, from_version: int) -> dict``
 (a function in the module's top-level package) converts the stored values the first time the new
-version loads them.
+version loads them. Other programs that read a module's settings first let the module migrate
+them in its own process (``migrate_in_module``).
 """
 
 from __future__ import annotations
 
 import logging
+import os
+import subprocess
 import tomllib
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 
 from . import tomlw
@@ -80,6 +84,38 @@ def load_config(
         return schema.validate(stored, allow_unknown=True)
     except SchemaError as e:
         raise ConfigError(f"{path}: {e}") from None
+
+
+def needs_migration(root: Root, manifest: Manifest) -> bool:
+    """True when the stored settings were written by an older config schema version."""
+    _, current = _schema(manifest)
+    _, version = read_stored(root, manifest.id)
+    return version is not None and version < current
+
+
+def migrate_in_module(root: Root, manifest: Manifest, python: Path | None = None) -> None:
+    """Migrate the stored settings of another module with that module's own
+    ``migrate_config`` hook, by starting it in core's ``config`` boot mode.
+
+    A program that shows or changes the settings of other modules (``xfc config``) calls this
+    before ``load_config``: it can't import their hooks itself, and migrating without the hook
+    would drop the values the hook would have converted. The module must be in the snapshot of
+    the calling process (``XFC_SNAPSHOT``, else the installed state). Does nothing when the
+    settings are current. Raises ``ConfigError`` if the migration fails.
+    """
+    if not needs_migration(root, manifest):
+        return
+    from . import boot
+
+    cmd = boot.command(python or root.runtime_python(), "config", manifest.ref)
+    env = {**os.environ, "XFC_ROOT": str(root.path)}
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, errors="replace")
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip().splitlines()
+        raise ConfigError(
+            f"{manifest.id}: migrating its settings failed"
+            + (f": {detail[-1]}" if detail else f" (exit {proc.returncode})")
+        )
 
 
 def _validate_lenient(schema: Schema, values: Mapping[str, Any], module_id: str) -> dict[str, Any]:

@@ -112,6 +112,7 @@ class Signature:
 
     @classmethod
     def parse(cls, offset: int, hex_text: str) -> Signature:
+        """From the manifest's ``offset`` and ``hex`` (whitespace allowed; ``??`` = any byte)."""
         text = "".join(hex_text.split())
         if not MAGIC_RE.match(text):
             raise ValueError(f"invalid magic hex {hex_text!r}")
@@ -130,6 +131,7 @@ class Signature:
         return sum(1 for m in self.mask if m)
 
     def matches(self, head: bytes) -> bool:
+        """True if the first bytes of a file match this signature."""
         chunk = head[self.offset : self.end]
         if len(chunk) < len(self.data):
             return False
@@ -144,6 +146,8 @@ class Signature:
 
 @dataclass(frozen=True)
 class FormatDecl:
+    """One ``[[tool.xfc.formats]]`` entry as declared by a module."""
+
     id: str
     label: str = ""
     category: str = ""
@@ -160,6 +164,8 @@ class FormatDecl:
 
 @dataclass(frozen=True)
 class ConversionDecl:
+    """One ``[[tool.xfc.conversions]]`` entry; ``index`` is its position (``Job.conversion``)."""
+
     index: int
     sources: tuple[str, ...]
     targets: tuple[str, ...]
@@ -171,6 +177,8 @@ class ConversionDecl:
 
 @dataclass(frozen=True)
 class EntrypointDecl:
+    """``[tool.xfc.entrypoint]``: launcher name, target ``package.module:function``, windowed."""
+
     launcher: str
     target: str
     windowed: bool = False
@@ -178,12 +186,18 @@ class EntrypointDecl:
 
 @dataclass(frozen=True)
 class ConfigDecl:
+    """``[tool.xfc.config]``: the settings' schema version and fields."""
+
     schema_version: int
     fields: Schema
 
 
 @dataclass(frozen=True)
 class Manifest:
+    """A module's validated manifest: ``[project]`` metadata plus ``[tool.xfc]``. Load it with
+    ``load_manifest(module_dir)``; ``ref`` is ``id@version``, ``package`` the import name.
+    """
+
     id: str
     kind: str
     name: str
@@ -231,6 +245,7 @@ class Manifest:
 
 
 def load_pyproject(module_dir: Path) -> dict[str, Any]:
+    """The parsed ``pyproject.toml`` of a module directory (not validated)."""
     with (Path(module_dir) / "pyproject.toml").open("rb") as f:
         return tomllib.load(f)
 
@@ -309,6 +324,10 @@ def _build(data: Mapping[str, Any]) -> Manifest:
 
 @dataclass(frozen=True)
 class Problem:
+    """A validation finding: ``level`` (error or warning), ``where`` (dotted location in
+    pyproject.toml) and ``message``.
+    """
+
     level: str  # "error" | "warning"
     where: str  # dotted location in pyproject.toml
     message: str
@@ -318,6 +337,7 @@ class Problem:
 
 
 def is_prerelease(version: str) -> bool:
+    """True for ``a``/``b``/``rc`` versions (published on the beta channel)."""
     m = VERSION_RE.match(version)
     return bool(m and m.group(4))
 
@@ -752,6 +772,7 @@ def _check_fields(c: _Checker, fields: Any, where_base: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """``python -m xfc_core.manifest validate [PATH] [--repo NAME] [--json]`` (used by CI)."""
     parser = argparse.ArgumentParser(prog="python -m xfc_core.manifest")
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("validate", help="validate a module's pyproject.toml")

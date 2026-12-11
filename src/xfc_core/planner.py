@@ -23,6 +23,10 @@ MAX_HOPS = 8
 
 @dataclass(frozen=True)
 class Edge:
+    """One declared conversion ``source → target`` of a module (from a ``[[tool.xfc.conversions]]``
+    entry, by index), with its cost and option schema.
+    """
+
     module: str
     version: str
     conversion: int  # index of the [[tool.xfc.conversions]] entry
@@ -58,6 +62,10 @@ class Run:
 
 @dataclass(frozen=True)
 class Route:
+    """A planned conversion: the steps from the detected ``source`` to ``target`` and their total
+    cost. ``runs`` groups consecutive steps of one module (they run fused in one worker).
+    """
+
     source: str  # the format of the input file (as detected)
     target: str  # the format asked for
     steps: tuple[Step, ...]
@@ -87,6 +95,10 @@ class Route:
 
 
 class Graph:
+    """The conversion graph of the installed converters; ``plan()`` finds the cheapest route
+    (internal formats only as intermediate steps).
+    """
+
     def __init__(self, catalog: Catalog, edges: Iterable[Edge] = ()) -> None:
         self.catalog = catalog
         self.edges: list[Edge] = []
@@ -97,6 +109,7 @@ class Graph:
 
     @classmethod
     def build(cls, manifests: Iterable[Manifest], catalog: Catalog) -> Graph:
+        """A graph with one edge per declared source/target pair of the converter manifests."""
         g = cls(catalog)
         for m in sorted(manifests, key=lambda m: m.id):
             for c in m.conversions:
@@ -116,6 +129,7 @@ class Graph:
         return g
 
     def add(self, e: Edge) -> None:
+        """Add an edge."""
         self.edges.append(e)
         self._out[e.source].append(e)
         self._in[e.target].append(e)

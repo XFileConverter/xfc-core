@@ -18,11 +18,19 @@ ENV_ROOT = "XFC_ROOT"
 
 
 class Root:
+    """An XFileConverter installation folder (portable: everything lives inside it), with the paths
+    of its parts: ``modules/``, ``runtime/``, ``config/``, ``state/``, ``data/``, ``cache/``,
+    ``logs/``.
+    """
+
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path).resolve()
 
     @classmethod
     def from_env(cls) -> Root:
+        """The root of the running process, from ``XFC_ROOT`` (set by the launcher). Raises
+        ``StateError`` if it isn't set or isn't a folder.
+        """
         value = os.environ.get(ENV_ROOT)
         if not value:
             raise StateError(
@@ -124,12 +132,15 @@ class Root:
         return self.modules_dir / kind / name / str(version)
 
     def config_file(self, module_id: str) -> Path:
+        """``config/<module-id>.toml``: the module's settings."""
         return self.config_dir / f"{module_id}.toml"
 
     def data_dir(self, module_id: str) -> Path:
+        """``data/<module-id>/``: persistent data that survives updates (not created here)."""
         return self.path / "data" / module_id
 
     def cache_dir(self, module_id: str) -> Path:
+        """``cache/<module-id>/``: disposable data (not created here)."""
         return self.path / "cache" / module_id
 
     # ---- paths stored in files ----------------------------------------------------------
