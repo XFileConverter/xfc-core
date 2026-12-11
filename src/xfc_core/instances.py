@@ -84,7 +84,7 @@ class Instance:
             "started": time.time(),
             "token": self.token,
             "parent": parent,
-            "python": root.relative(Path(sys.executable).absolute()),
+            "python": _stored_path(root, Path(sys.executable)),
             "snapshot": snapshot.to_json(),
         }
         atomic_write(self.json_file, json.dumps(data, indent=1, sort_keys=True))
@@ -99,6 +99,19 @@ class Instance:
             self.lock_file.unlink(missing_ok=True)
         except OSError:  # Windows: another process is probing it right now; it cleans up
             pass
+
+
+def _stored_path(root: Root, path: Path) -> str:
+    """Relative to the root when inside it, else absolute; symlinks are kept as named (a
+    runtime's ``bin/python3`` is one), so the path stays inside the runtime dir it belongs to."""
+    path = Path(os.path.abspath(path))
+    if path.is_relative_to(root.path):
+        return Path(os.path.relpath(path, root.path)).as_posix()
+    return str(path)
+
+
+def _load_path(root: Root, stored: str) -> Path:
+    return Path(os.path.abspath(root.path / stored))
 
 
 def register(root: Root, snapshot: Snapshot, module: str, parent: str | None = None) -> Instance:
@@ -134,7 +147,7 @@ def live_instances(root: Root, *, cleanup: bool = True) -> list[InstanceInfo]:
                     file=json_file,
                     token=str(data.get("token") or json_file.name[: -len(_JSON)]),
                     parent=data.get("parent") or None,
-                    python=root.resolve(data["python"]) if data.get("python") else None,
+                    python=_load_path(root, data["python"]) if data.get("python") else None,
                 )
             )
         except (OSError, ValueError, KeyError, TypeError) as e:

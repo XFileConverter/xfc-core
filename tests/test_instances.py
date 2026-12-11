@@ -107,8 +107,8 @@ def test_register_and_close(root: Root) -> None:
     info = found[0]
     assert info.pid == os.getpid() and info.module == "entry.cli"
     assert info.uses("conv.x", "1.2.0") and not info.uses("conv.x", "1.0.0")
-    assert info.python == Path(sys.executable).absolute().resolve()
-    assert info.uses_path(Path(sys.executable).absolute().resolve().parent)
+    assert info.python == Path(os.path.abspath(sys.executable))
+    assert info.uses_path(Path(os.path.abspath(sys.executable)).parent)
     assert not info.uses_path(root.path)
     assert others_running(root) == []  # the caller itself doesn't count
     inst.close()
