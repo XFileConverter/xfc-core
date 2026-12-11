@@ -478,3 +478,10 @@ Decided in xfc-manager's DESIGN-launcher.md (L3, L7):
   traceback goes to stderr and the module's log. `XfcError` stays an ordinary error (exit 1).
   The instance is now registered before the target is imported.
 - **`Root` paths:** `launch_file` (`state/launch.ptr`) and `restart_dir` (`state/restart/`).
+
+## 15. Changes in 0.4.0 (for distribution, phase 5)
+
+Decided in xfc-docs `design/distribution.md` (P7): an instance file records the interpreter its
+process runs (`"python"`, relative to the root when inside it). `InstanceInfo.python` and
+`uses_path(dir)` let the manager's `gc` keep an old `runtime/python-X.Y.Z/` until the last
+process using it has ended.

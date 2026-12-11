@@ -25,6 +25,7 @@ import json
 import logging
 import os
 import secrets
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -53,6 +54,11 @@ class InstanceInfo:
     file: Path
     token: str = ""  # "<pid>-<random>", the instance's file name without the suffix
     parent: str | None = None  # token of the launcher that started it
+    python: Path | None = None  # the interpreter it runs (a runtime gc must keep)
+
+    def uses_path(self, directory: Path) -> bool:
+        """True if the instance's interpreter is inside ``directory``."""
+        return self.python is not None and self.python.is_relative_to(directory)
 
     def uses(self, module_id: str, version: str) -> bool:
         return self.versions.get(module_id) == version
@@ -78,6 +84,7 @@ class Instance:
             "started": time.time(),
             "token": self.token,
             "parent": parent,
+            "python": root.relative(Path(sys.executable).absolute()),
             "snapshot": snapshot.to_json(),
         }
         atomic_write(self.json_file, json.dumps(data, indent=1, sort_keys=True))
@@ -127,6 +134,7 @@ def live_instances(root: Root, *, cleanup: bool = True) -> list[InstanceInfo]:
                     file=json_file,
                     token=str(data.get("token") or json_file.name[: -len(_JSON)]),
                     parent=data.get("parent") or None,
+                    python=root.resolve(data["python"]) if data.get("python") else None,
                 )
             )
         except (OSError, ValueError, KeyError, TypeError) as e:
