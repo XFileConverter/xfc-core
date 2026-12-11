@@ -27,17 +27,23 @@ def root(tmp_path: Path) -> Root:
     return r
 
 
+# The base interpreter, not a venv's: on Windows a venv's python.exe is a launcher that runs the
+# real interpreter as a child process, so its pid (and kill()) would miss the process under test.
+PYTHON = getattr(sys, "_base_executable", sys.executable)
+
+
 def _holder(script: str, *args: str) -> subprocess.Popen[str]:
-    """A child process that runs ``script``, prints 'ready' and waits for stdin to close."""
-    code = f"import sys; sys.path.insert(0, {CORE_SRC!r})\n" + textwrap.dedent(script)
-    code += "\nprint('ready', flush=True)\nsys.stdin.read()\n"
+    """A child process that runs ``script``, prints its pid and waits for stdin to close."""
+    code = f"import os, sys; sys.path.insert(0, {CORE_SRC!r})\n" + textwrap.dedent(script)
+    code += "\nprint(os.getpid(), flush=True)\nsys.stdin.read()\n"
     proc = subprocess.Popen(
-        [sys.executable, "-c", code, *args],
+        [PYTHON, "-I", "-c", code, *args],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
     )
-    assert proc.stdout is not None and proc.stdout.readline().strip() == "ready"
+    assert proc.stdout is not None
+    proc.child_pid = int(proc.stdout.readline())  # type: ignore[attr-defined]
     return proc
 
 
@@ -120,7 +126,7 @@ def test_other_process_alive_then_dead(root: Root) -> None:
     proc = _holder(script, str(root.path))
     try:
         others = others_running(root)
-        assert [i.pid for i in others] == [proc.pid]
+        assert [i.pid for i in others] == [proc.child_pid]  # type: ignore[attr-defined]
         assert others[0].versions == {"conv.x": "1.0.0"}
     finally:
         _stop(proc, kill=True)  # no chance to clean up: files stay, but the lock is gone
