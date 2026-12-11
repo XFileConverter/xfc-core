@@ -17,8 +17,9 @@ from .state import ModuleRecord, Snapshot
 log = logging.getLogger("xfc.core")
 
 # Kinds whose code is put on sys.path of the modules that require them (no venv of their own
-# is used, see the architecture's §7b).
-SHARED_KINDS = ("format", "library")
+# is used, see the architecture's §7b). Entry points that require the manager get it the same
+# way (xfc-manager DESIGN.md, M1). Core is always first on the path anyway.
+SHARED_KINDS = ("format", "library", "manager")
 
 
 @dataclass(frozen=True)
@@ -133,14 +134,14 @@ class ModuleSet:
         )
 
     def shared_requirements(self, module_id: str) -> list[Module]:
-        """Format and library modules ``module_id`` needs on its path, transitively, in a
+        """Format, library and manager modules ``module_id`` needs on its path, transitively, in a
         stable order. Missing or unsatisfied requirements raise ``StateError``."""
         out: list[Module] = []
         seen = {module_id}
 
         def visit(mid: str) -> None:
             for req_id, spec in sorted(self.get(mid).manifest.requires.items()):
-                if req_id in seen or req_id in ("xfc.core", "xfc.manager"):
+                if req_id in seen or req_id == "xfc.core":
                     continue
                 seen.add(req_id)
                 req = self.get(req_id)

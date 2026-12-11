@@ -6,6 +6,7 @@ root can be moved or copied.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
@@ -73,6 +74,35 @@ class Root:
         return self.path / "cache" / "jobs"
 
     @property
+    def downloads_dir(self) -> Path:
+        return self.path / "cache" / "downloads"
+
+    @property
+    def uv_cache_dir(self) -> Path:
+        return self.path / "cache" / "uv"
+
+    @property
+    def index_cache_dir(self) -> Path:
+        return self.state_dir / "index-cache"
+
+    @property
+    def config_backup_dir(self) -> Path:
+        return self.state_dir / "config-backup"
+
+    @property
+    def manager_lock(self) -> Path:
+        return self.state_dir / "manager.lock"
+
+    @property
+    def sources_file(self) -> Path:
+        """Custom registries and module sources of the manager."""
+        return self.config_dir / "sources.toml"
+
+    @property
+    def secrets_file(self) -> Path:
+        return self.config_dir / "secrets.toml"
+
+    @property
     def logs_dir(self) -> Path:
         return self.path / "logs"
 
@@ -111,17 +141,62 @@ class Root:
 
     # ---- interpreter --------------------------------------------------------------------
 
+    def runtime_dir_for(self, version: str) -> Path:
+        """``runtime/python-<version>/``."""
+        return self.runtime_dir / f"python-{version}"
+
     def runtime_python(self) -> Path:
-        """The interpreter for new processes: the root's runtime, or (in a dev root without
-        one) the base interpreter of the running Python, never a venv's."""
-        candidates = sorted(self.runtime_dir.glob("python-*"), reverse=True)
+        """The interpreter for new processes.
+
+        1. the runtime that ``installed.json`` points at (``"runtime": {"python": "3.13.18"}``);
+        2. else the newest ``runtime/python-X.Y.Z/`` (by version, not text order);
+        3. else, in a dev root without a runtime, the base interpreter of the running Python,
+           never a venv's.
+        """
+        pointer = self._runtime_pointer()
+        if pointer:
+            d = self.runtime_dir_for(pointer)
+            exe = python_in(d)
+            if exe is None:
+                raise StateError(f"the runtime {d} (from installed.json) has no Python executable")
+            return exe
+        candidates = sorted(
+            (d for d in self.runtime_dir.glob("python-*") if d.is_dir()),
+            key=lambda d: _version_key(d.name[len("python-") :]),
+            reverse=True,
+        )
         for d in candidates:
-            for exe in (d / "python.exe", d / "bin" / "python3", d / "bin" / "python"):
-                if exe.is_file():
-                    return exe
+            exe = python_in(d)
+            if exe is not None:
+                return exe
         if candidates:
             raise StateError(f"no Python executable found in {candidates[0]}")
         return Path(getattr(sys, "_base_executable", sys.executable))
+
+    def _runtime_pointer(self) -> str | None:
+        try:
+            data = json.loads(self.installed_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        runtime = data.get("runtime") if isinstance(data, dict) else None
+        value = runtime.get("python") if isinstance(runtime, dict) else None
+        return value if isinstance(value, str) and value else None
+
+
+def python_in(runtime: Path) -> Path | None:
+    """The Python executable of a runtime directory (Windows or POSIX layout)."""
+    for exe in (runtime / "python.exe", runtime / "bin" / "python3", runtime / "bin" / "python"):
+        if exe.is_file():
+            return exe
+    return None
+
+
+def _version_key(text: str) -> tuple[int, ...]:
+    parts = []
+    for piece in text.split("."):
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        parts.append(int(digits) if digits else -1)
+    return tuple(parts)
 
 
 def atomic_write(path: Path, data: str | bytes) -> None:

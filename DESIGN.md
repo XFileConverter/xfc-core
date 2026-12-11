@@ -444,3 +444,24 @@ Each step is a commit with its tests. Steps 1–5 don't start any process.
 
 Then `xfc-format-raster`, `xfc-conv-pillow` and `xfc-cli`, and finally the phase-1 acceptance test:
 PNG→WebP through a worker from a dev root.
+
+---
+
+## 13. Changes in 0.2.0 (for the manager, phase 2)
+
+Decided in xfc-manager's DESIGN.md (M1, M3, M4):
+- **Manager on the path (M1):** `manager` is a shared kind like `format` and `library`. A module that
+  requires `xfc.manager` gets its `src` on `sys.path` (one copy, no venv).
+- **Runtime pointer (M3):** `installed.json` may hold `"runtime": {"python": "3.13.18"}`, and
+  `Root.runtime_python()` uses `runtime/python-3.13.18/`. Without a pointer it takes the newest
+  `runtime/python-*` by version (it used to sort by text, so 3.13.9 beat 3.13.10).
+- **Instances (M4):** `xfc_core.lock.FileLock` (`fcntl.flock` / `msvcrt.locking`) and
+  `xfc_core.instances`. Boot registers every `entry` process as
+  `state/instances/<pid>-<token>.instance.{lock,json}`. The lock is held for the process's life,
+  and the JSON (its snapshot) is written after the lock is taken. `live_instances(root)` treats an
+  instance as alive exactly when its lock is held, and removes the files of dead ones.
+- **Boot mode `check`:** sets up the module's paths, imports its package, converter class, entry
+  target and internal-format APIs, and exits 0 (1 with the failures on stderr). The manager
+  probes staged non-converter modules with it.
+- **`Root` paths** for the manager: `downloads_dir`, `uv_cache_dir`, `index_cache_dir`,
+  `config_backup_dir`, `manager_lock`, `sources_file`, `secrets_file`, `runtime_dir_for(version)`.

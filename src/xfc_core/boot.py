@@ -4,6 +4,12 @@ Processes are started as::
 
     <python> -I -c "<SHIM>" <core src> worker conv.pillow@1.4.0
     <python> -I -c "<SHIM>" <core src> entry  entry.cli@1.0.0 -- <args>
+    <python> -I -c "<SHIM>" <core src> check  conv.pillow@1.4.0
+
+``check`` sets up the paths and imports the module's code objects (converter class, entry
+target, internal-format APIs, package), then exits 0; the manager uses it to probe a staged
+version that isn't a converter. An ``entry`` process registers itself as a running instance
+(``xfc_core.instances``) for its whole life.
 
 ``-I`` keeps the environment and user site-packages out. The shim puts the given core on
 ``sys.path`` and calls ``main()``, which reads ``XFC_ROOT`` and ``XFC_SNAPSHOT``, sets up the
@@ -20,6 +26,7 @@ import sys
 from pathlib import Path
 
 SHIM = "import sys;sys.path.insert(0,sys.argv.pop(1));from xfc_core.boot import main;main()"
+MODES = ("worker", "entry", "check")
 
 
 def core_src() -> Path:
@@ -29,7 +36,7 @@ def core_src() -> Path:
 
 def command(python: Path | str, mode: str, ref: str, args: list[str] | None = None) -> list[str]:
     """The command line that starts ``ref`` (``id@version``) in ``mode`` with this core."""
-    if mode not in ("worker", "entry"):
+    if mode not in MODES:
         raise ValueError(f"unknown boot mode {mode!r}")
     cmd = [str(python), "-I", "-c", SHIM, str(core_src()), mode, ref]
     if args:
@@ -51,7 +58,7 @@ def setup_paths(module, modules) -> None:  # type: ignore[no-untyped-def]
 def _setup_logging(mode: str, root, module_id: str) -> None:  # type: ignore[no-untyped-def]
     level = os.environ.get("XFC_LOG_LEVEL", "INFO").upper()
     handlers: list[logging.Handler]
-    if mode == "worker":
+    if mode in ("worker", "check"):
         # stderr is collected by the host and forwarded to its log
         handlers = [logging.StreamHandler(sys.stderr)]
         fmt = "%(levelname)s %(name)s: %(message)s"
@@ -79,8 +86,8 @@ def main(argv: list[str] | None = None) -> None:
     from .state import Snapshot
 
     args = list(sys.argv[1:] if argv is None else argv)
-    if len(args) < 2 or args[0] not in ("worker", "entry"):
-        sys.exit("usage: boot (worker|entry) <module-id>@<version> [-- args]")
+    if len(args) < 2 or args[0] not in MODES:
+        sys.exit("usage: boot (worker|entry|check) <module-id>@<version> [-- args]")
     mode, ref, rest = args[0], args[1], args[2:]
     if rest and rest[0] == "--":
         rest = rest[1:]
@@ -107,13 +114,46 @@ def main(argv: list[str] | None = None) -> None:
             format_api = {f.id: f.api for f in modules.catalog if f.internal and f.api}
             sys.exit(serve(ctx, manifest, format_api))
 
+        if mode == "check":
+            sys.exit(check(manifest, modules))
+
         if manifest.entrypoint is None:
             raise XfcError(f"{module_id} is not an entry point")
         target = import_object(manifest.entrypoint.target)
+        from .instances import register
+
+        instance = register(root, snapshot, module_id)  # noqa: F841 - held until exit
         sys.argv = [manifest.entrypoint.launcher, *rest]
         sys.exit(target(rest))
     except XfcError as e:
         sys.exit(f"xfc: {e}")
+
+
+def check(manifest, modules) -> int:  # type: ignore[no-untyped-def]
+    """Import everything a module declares. Prints what failed and returns 1, else 0."""
+    import importlib
+
+    from .objref import import_object
+
+    refs = []
+    if manifest.converter_entry:
+        refs.append(manifest.converter_entry)
+    if manifest.entrypoint is not None:
+        refs.append(manifest.entrypoint.target)
+    refs += [f.api for f in manifest.formats if f.internal and f.api]
+    failures = []
+    try:
+        importlib.import_module(manifest.package)
+    except Exception as e:  # noqa: BLE001 - report any import failure
+        failures.append(f"{manifest.package}: {type(e).__name__}: {e}")
+    for ref in refs:
+        try:
+            import_object(ref)
+        except Exception as e:  # noqa: BLE001
+            failures.append(f"{ref}: {type(e).__name__}: {e}")
+    for line in failures:
+        print(f"xfc check {manifest.ref}: {line}", file=sys.stderr)
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":  # pragma: no cover - always started through the shim
