@@ -465,3 +465,16 @@ Decided in xfc-manager's DESIGN.md (M1, M3, M4):
   probes staged non-converter modules with it.
 - **`Root` paths** for the manager: `downloads_dir`, `uv_cache_dir`, `index_cache_dir`,
   `config_backup_dir`, `manager_lock`, `sources_file`, `secrets_file`, `runtime_dir_for(version)`.
+
+## 14. Changes in 0.3.0 (for the launcher, phase 3)
+
+Decided in xfc-manager's DESIGN-launcher.md (L3, L7):
+- **Launcher parent (L3):** the root launcher registers as an instance (`module = "launcher"`) and
+  passes its token to the entry point in `XFC_LAUNCHER`. `register()` stores that token as the
+  instance's `parent`; `InstanceInfo` has `token` and `parent`. `others_running()` leaves out the
+  caller's own launcher, so an entry point under its launcher is still the only instance.
+- **Crash exit code (L7):** an `entry` process exits with `boot.EXIT_CRASH` (70) when its target
+  can't be imported or raises anything but `XfcError`, `SystemExit` or `KeyboardInterrupt`. The
+  traceback goes to stderr and the module's log. `XfcError` stays an ordinary error (exit 1).
+  The instance is now registered before the target is imported.
+- **`Root` paths:** `launch_file` (`state/launch.ptr`) and `restart_dir` (`state/restart/`).

@@ -11,6 +11,11 @@ target, internal-format APIs, package), then exits 0; the manager uses it to pro
 version that isn't a converter. An ``entry`` process registers itself as a running instance
 (``xfc_core.instances``) for its whole life.
 
+An ``entry`` process exits with ``EXIT_CRASH`` (70) when its target can't be imported or raises
+an exception that isn't an ``XfcError``; the traceback goes to stderr and to the module's log.
+The root launcher uses that code to offer a rollback right after an update
+(xfc-manager's DESIGN-launcher.md, L7). ``XfcError`` stays an ordinary error (exit 1).
+
 ``-I`` keeps the environment and user site-packages out. The shim puts the given core on
 ``sys.path`` and calls ``main()``, which reads ``XFC_ROOT`` and ``XFC_SNAPSHOT``, sets up the
 module's import paths (its ``src``, the ``src`` of the format and library modules it requires,
@@ -27,6 +32,7 @@ from pathlib import Path
 
 SHIM = "import sys;sys.path.insert(0,sys.argv.pop(1));from xfc_core.boot import main;main()"
 MODES = ("worker", "entry", "check")
+EXIT_CRASH = 70  # EX_SOFTWARE: the entry point crashed (not an ordinary error)
 
 
 def core_src() -> Path:
@@ -119,14 +125,29 @@ def main(argv: list[str] | None = None) -> None:
 
         if manifest.entrypoint is None:
             raise XfcError(f"{module_id} is not an entry point")
-        target = import_object(manifest.entrypoint.target)
         from .instances import register
 
         instance = register(root, snapshot, module_id)  # noqa: F841 - held until exit
         sys.argv = [manifest.entrypoint.launcher, *rest]
-        sys.exit(target(rest))
+        try:
+            target = import_object(manifest.entrypoint.target)
+            code = target(rest)
+        except (XfcError, SystemExit, KeyboardInterrupt):
+            raise
+        except BaseException:  # noqa: BLE001 - any other failure of the entry point is a crash
+            _report_crash(manifest.ref)
+            code = EXIT_CRASH
+        sys.exit(code)
     except XfcError as e:
         sys.exit(f"xfc: {e}")
+
+
+def _report_crash(ref: str) -> None:
+    import traceback
+
+    logging.getLogger("xfc.core").critical("%s crashed", ref, exc_info=True)
+    print(f"xfc: {ref} crashed:", file=sys.stderr)
+    traceback.print_exc()
 
 
 def check(manifest, modules) -> int:  # type: ignore[no-untyped-def]

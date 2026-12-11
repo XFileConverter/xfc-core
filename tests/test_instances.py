@@ -11,7 +11,7 @@ import pytest
 from helpers import install, manifest_data
 
 from xfc_core import boot
-from xfc_core.instances import live_instances, others_running, register
+from xfc_core.instances import ENV_LAUNCHER, live_instances, others_running, register
 from xfc_core.lock import FileLock, LockBusy, is_locked
 from xfc_core.modules import ModuleSet
 from xfc_core.root import Root
@@ -114,6 +114,40 @@ def test_register_and_close(root: Root) -> None:
     assert list(root.instances_dir.iterdir()) == []
 
 
+LAUNCHER_HOLDER = """
+from xfc_core.instances import register
+from xfc_core.root import Root
+from xfc_core.state import Snapshot
+r = Root(sys.argv[1])
+inst = register(r, Snapshot.from_installed(r), "launcher")
+"""
+
+
+def test_own_launcher_is_not_another_instance(root: Root, monkeypatch: pytest.MonkeyPatch) -> None:
+    install(root, manifest_data("conv.x"))
+    monkeypatch.delenv(ENV_LAUNCHER, raising=False)
+    proc = _holder(LAUNCHER_HOLDER, str(root.path))
+    try:
+        (launcher,) = others_running(root)
+        assert launcher.module == "launcher" and launcher.parent is None
+        assert launcher.token.startswith(f"{proc.child_pid}-")  # type: ignore[attr-defined]
+        # this process plays the entry point the launcher started
+        monkeypatch.setenv(ENV_LAUNCHER, launcher.token)
+        inst = register(root, Snapshot.from_installed(root), "entry.cli")
+        try:
+            assert others_running(root) == []
+            mine = [i for i in live_instances(root) if i.pid == os.getpid()]
+            assert [i.parent for i in mine] == [launcher.token]
+            assert mine[0].token == inst.token
+        finally:
+            inst.close()
+        # a launcher token that isn't ours: the launcher counts again
+        monkeypatch.setenv(ENV_LAUNCHER, "1-other")
+        assert [i.token for i in others_running(root)] == [launcher.token]
+    finally:
+        _stop(proc)
+
+
 def test_other_process_alive_then_dead(root: Root) -> None:
     install(root, manifest_data("conv.x"))
     script = """
@@ -206,6 +240,8 @@ def test_new_paths(root: Root) -> None:
     assert root.index_cache_dir == root.path / "state/index-cache"
     assert root.manager_lock == root.path / "state/manager.lock"
     assert root.config_backup_dir == root.path / "state/config-backup"
+    assert root.launch_file == root.path / "state/launch.ptr"
+    assert root.restart_dir == root.path / "state/restart"
 
 
 # ---- manager on the path (M1) -------------------------------------------------------------
@@ -296,3 +332,65 @@ def test_entry_registers_instance(root: Root) -> None:
     assert len(seen) == 1 and seen[0][1] == "entry.demo"
     assert seen[0][2] == {"entry.demo": "1.0.0"}
     assert list(root.instances_dir.iterdir()) == []  # removed at exit
+
+
+CRASHY = """
+import sys
+from xfc_core.errors import XfcError
+
+def run(argv):
+    what = argv[0]
+    if what == "raise":
+        raise RuntimeError("boom")
+    if what == "xfc":
+        raise XfcError("an ordinary error")
+    if what == "exit":
+        sys.exit(3)
+    return int(what)
+"""
+
+
+@pytest.mark.parametrize(
+    ("arg", "code", "text"),
+    [
+        ("raise", 70, "RuntimeError: boom"),
+        ("xfc", 1, "an ordinary error"),
+        ("exit", 3, ""),
+        ("0", 0, ""),
+        ("4", 4, ""),
+    ],
+)
+def test_entry_exit_codes(root: Root, arg: str, code: int, text: str) -> None:
+    data = manifest_data(
+        "entry.crashy", extra={"entrypoint": {"launcher": "c", "target": "xfc_crashy.main:run"}}
+    )
+    install(root, data, files={"main.py": CRASHY})
+    proc = subprocess.run(
+        boot.command(root.runtime_python(), "entry", "entry.crashy@1.0.0", [arg]),
+        env=_env(root),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == code, proc.stderr
+    assert text in proc.stderr
+    if code == boot.EXIT_CRASH:
+        assert "Traceback" in proc.stderr
+        assert "RuntimeError: boom" in (root.logs_dir / "entry.crashy.log").read_text()
+    assert list(root.instances_dir.iterdir()) == []
+
+
+def test_entry_import_failure_is_a_crash(root: Root) -> None:
+    data = manifest_data(
+        "entry.broken", extra={"entrypoint": {"launcher": "b", "target": "xfc_broken.main:run"}}
+    )
+    install(root, data, files={"main.py": "import no_such_module_xyz\n"})
+    proc = subprocess.run(
+        boot.command(root.runtime_python(), "entry", "entry.broken@1.0.0"),
+        env=_env(root),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == boot.EXIT_CRASH
+    assert "no_such_module_xyz" in proc.stderr

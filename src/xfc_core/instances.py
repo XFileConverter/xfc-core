@@ -11,6 +11,11 @@ An instance is alive exactly when its lock file is locked. The OS releases the l
 process exits or crashes, so neither a crash nor a reused pid can make a dead instance look alive.
 Readers only look at ``.json`` files, so a process that is still registering is never mistaken
 for a dead one. See xfc-manager's DESIGN.md (decision M4).
+
+The root launcher registers too (``module = "launcher"``) and passes its token to the entry point
+it starts in ``XFC_LAUNCHER``; the entry's instance records it as ``parent``. ``others_running()``
+leaves out the caller's own launcher, so an entry point running under its launcher still counts
+as the only instance (DESIGN-launcher.md, L3).
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ log = logging.getLogger("xfc.core")
 INSTANCE_SCHEMA = 1
 _JSON = ".instance.json"
 _LOCK = ".instance.lock"
+ENV_LAUNCHER = "XFC_LAUNCHER"  # token of the launcher that started this process
 
 
 @dataclass(frozen=True)
@@ -45,6 +51,8 @@ class InstanceInfo:
     started: float
     versions: dict[str, str]  # module id -> version it uses
     file: Path
+    token: str = ""  # "<pid>-<random>", the instance's file name without the suffix
+    parent: str | None = None  # token of the launcher that started it
 
     def uses(self, module_id: str, version: str) -> bool:
         return self.versions.get(module_id) == version
@@ -54,9 +62,12 @@ class Instance:
     """The registration of the current process. Keep it referenced while the process runs;
     ``close()`` (also run at exit) removes it."""
 
-    def __init__(self, root: Root, snapshot: Snapshot, module: str) -> None:
+    def __init__(
+        self, root: Root, snapshot: Snapshot, module: str, parent: str | None = None
+    ) -> None:
         self.root = root
-        base = root.instances_dir / f"{os.getpid()}-{secrets.token_hex(4)}"
+        self.token = f"{os.getpid()}-{secrets.token_hex(4)}"
+        base = root.instances_dir / self.token
         self.json_file = base.with_name(base.name + _JSON)
         self.lock_file = base.with_name(base.name + _LOCK)
         self._lock = FileLock(self.lock_file).acquire()
@@ -65,6 +76,8 @@ class Instance:
             "pid": os.getpid(),
             "module": module,
             "started": time.time(),
+            "token": self.token,
+            "parent": parent,
             "snapshot": snapshot.to_json(),
         }
         atomic_write(self.json_file, json.dumps(data, indent=1, sort_keys=True))
@@ -81,8 +94,11 @@ class Instance:
             pass
 
 
-def register(root: Root, snapshot: Snapshot, module: str) -> Instance:
-    return Instance(root, snapshot, module)
+def register(root: Root, snapshot: Snapshot, module: str, parent: str | None = None) -> Instance:
+    """Register the current process. ``parent`` defaults to ``XFC_LAUNCHER``."""
+    if parent is None:
+        parent = os.environ.get(ENV_LAUNCHER) or None
+    return Instance(root, snapshot, module, parent)
 
 
 def live_instances(root: Root, *, cleanup: bool = True) -> list[InstanceInfo]:
@@ -109,6 +125,8 @@ def live_instances(root: Root, *, cleanup: bool = True) -> list[InstanceInfo]:
                     started=float(data.get("started", 0)),
                     versions=versions,
                     file=json_file,
+                    token=str(data.get("token") or json_file.name[: -len(_JSON)]),
+                    parent=data.get("parent") or None,
                 )
             )
         except (OSError, ValueError, KeyError, TypeError) as e:
@@ -119,8 +137,13 @@ def live_instances(root: Root, *, cleanup: bool = True) -> list[InstanceInfo]:
 
 
 def others_running(root: Root) -> list[InstanceInfo]:
-    """Live instances other than the current process."""
-    return [i for i in live_instances(root) if i.pid != os.getpid()]
+    """Live instances other than the current process and the launcher that started it."""
+    launcher = os.environ.get(ENV_LAUNCHER) or None
+    return [
+        i
+        for i in live_instances(root)
+        if i.pid != os.getpid() and (launcher is None or i.token != launcher)
+    ]
 
 
 def _remove_dead(json_file: Path, lock_file: Path) -> None:

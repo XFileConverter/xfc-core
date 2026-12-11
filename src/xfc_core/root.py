@@ -94,6 +94,16 @@ class Root:
         return self.state_dir / "manager.lock"
 
     @property
+    def launch_file(self) -> Path:
+        """Pointer file for launchers: the python, core src and manager src to start with."""
+        return self.state_dir / "launch.ptr"
+
+    @property
+    def restart_dir(self) -> Path:
+        """Restart requests, one file per launcher (``<token>.json``)."""
+        return self.state_dir / "restart"
+
+    @property
     def sources_file(self) -> Path:
         """Custom registries and module sources of the manager."""
         return self.config_dir / "sources.toml"
