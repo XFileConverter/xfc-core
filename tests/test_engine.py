@@ -51,6 +51,14 @@ def test_convert_fused(engine: Engine, src: Path) -> None:
     assert jobs(engine) == []
 
 
+def test_relative_paths(engine: Engine, src: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # workers run in the root: relative paths must mean the caller's working directory
+    monkeypatch.chdir(src.parent)
+    report = engine.convert(Path(src.name), "text/x-b", Path("out-rel.b"))
+    assert report.outputs == [src.parent / "out-rel.b"]
+    assert (src.parent / "out-rel.b").exists()
+
+
 def test_convert_across_modules(engine: Engine, tmp_path: Path) -> None:
     c = tmp_path / "x.c"
     c.write_text("see")

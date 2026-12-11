@@ -238,7 +238,10 @@ class Engine:
         ``<stem>.<ext>``. Several outputs are named ``<stem>-<n>.<ext>``.
         """
         started = time.monotonic()
-        src = Path(src)
+        # absolute paths: workers run in the root, not in the caller's working directory
+        src = Path(src).absolute()
+        if dest is not None:
+            dest = Path(dest).absolute()
         detection = self.detect(src, source)
         target_fmt = self.catalog.find(target)
         if target_fmt.internal:
