@@ -190,6 +190,17 @@ def test_detect_failures(tmp_path: Path) -> None:
         detect(tmp_path / "x", c, hint="xfc/raster")
 
 
+def test_detect_without_magic_formats(tmp_path: Path) -> None:
+    # nothing declares magic bytes (head_size 0): a file with content isn't called "empty"
+    p = tmp_path / "in.png"
+    p.write_bytes(PNG_BYTES)
+    with pytest.raises(DetectionError, match="no installed module"):
+        detect(p, Catalog())
+    p.write_bytes(b"")
+    with pytest.raises(DetectionError, match="empty"):
+        detect(p, Catalog())
+
+
 def test_detect_file(tmp_path: Path) -> None:
     c = catalog()
     p = tmp_path / "image.dat"

@@ -36,7 +36,7 @@ def detect(path: Path, catalog: Catalog, hint: str | None = None) -> Detection:
         return _from_hint(hint, catalog)
     try:
         with path.open("rb") as f:
-            head = f.read(catalog.head_size)
+            head = f.read(max(catalog.head_size, 1))  # 1: tell an empty file from no magic
     except OSError as e:
         raise DetectionError(f"can't read {path}: {e.strerror or e}") from None
     return detect_bytes(head, path.name, catalog)
