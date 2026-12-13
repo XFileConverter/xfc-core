@@ -5,8 +5,9 @@ from pathlib import Path
 
 import pytest
 from fake import BLOB_CODE, FAKE_CODE, make_root
-from helpers import install
+from helpers import install, manifest_data
 
+from xfc_core import tomlw
 from xfc_core.manifest import load_manifest
 from xfc_core.root import Root
 from xfc_core.testing import find_module_dir, find_requirements
@@ -132,3 +133,20 @@ def test_conversion_cases_decoder_only(tmp_path: Path) -> None:
     (samples / "x.c").write_text("hello")
     cases = conversion_cases(modules.get("conv.other").manifest, modules.catalog, samples)
     assert [c.id for c in cases] == ["x.c: text/x-c > xfc/blob"]
+
+
+def test_find_requirements_includes_the_manager(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    dirs = {}
+    entry = {"entrypoint": {"launcher": "t", "target": "xfc_tool.main:run"}}
+    for module_id, req, extra in (
+        ("xfc.manager", {}, {}),
+        ("entry.tool", {"xfc.manager": ">=0.1"}, entry),
+    ):
+        data = manifest_data(module_id, requires=req, extra=extra)
+        dirs[module_id] = d = ws / data["project"]["name"]
+        d.mkdir(parents=True)
+        (d / "pyproject.toml").write_text(tomlw.dumps(data))
+    mod = dirs["entry.tool"]
+    found, missing = find_requirements(load_manifest(mod), mod)
+    assert found == {"xfc.manager": dirs["xfc.manager"].resolve()} and missing == []

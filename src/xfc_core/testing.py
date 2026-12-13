@@ -49,11 +49,12 @@ from .engine import Engine, check_outputs
 from .errors import DetectionError, ManifestError
 from .formats import Catalog
 from .manifest import Manifest, expected_names, kind_of_id, load_manifest, validate
+from .modules import SHARED_KINDS
 from .root import Root
 from .state import INSTALLED_SCHEMA, Snapshot
 from .transport import FileTransport
 
-SHARED = ("format", "library")
+SHARED = SHARED_KINDS  # the modules whose src (and venv) a module imports at runtime
 ENV_MODULE_DIRS = "XFC_MODULE_DIRS"
 """Directories (os.pathsep-separated) holding checkouts of required modules, e.g. in CI."""
 
