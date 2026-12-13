@@ -7,6 +7,7 @@ Entry points render a ``Schema`` generically (CLI flags, forms) without knowing 
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -86,6 +87,8 @@ class Field:
         if self.type == "enum" and value not in self.choices:
             return f"must be one of {', '.join(self.choices)}"
         if self.type in ("int", "float"):
+            if not math.isfinite(value):
+                return "must be a finite number"
             if self.min is not None and value < self.min:
                 return f"must be >= {self.min}"
             if self.max is not None and value > self.max:

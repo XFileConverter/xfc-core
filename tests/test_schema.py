@@ -32,6 +32,15 @@ def test_validate_problems() -> None:
     assert s.validate({"nope": 1}, allow_unknown=True) == s.defaults()
 
 
+def test_non_finite_floats() -> None:
+    s = Schema.from_specs(SPECS)
+    for value in (float("nan"), float("inf")):
+        with pytest.raises(SchemaError, match="finite"):
+            s.validate({"scale": value})
+    with pytest.raises(SchemaError):
+        Field.from_spec("x", {"type": "float", "default": float("nan")})
+
+
 def test_bool_is_not_int() -> None:
     s = Schema.from_specs(SPECS)
     with pytest.raises(SchemaError):
@@ -55,7 +64,16 @@ def test_parse(key: str, text: str, value: object) -> None:
 
 @pytest.mark.parametrize(
     ("key", "text"),
-    [("quality", "x"), ("quality", "101"), ("lossless", "maybe"), ("mode", "cmyk"), ("nope", "1")],
+    [
+        ("quality", "x"),
+        ("quality", "101"),
+        ("lossless", "maybe"),
+        ("mode", "cmyk"),
+        ("nope", "1"),
+        ("scale", "nan"),
+        ("scale", "inf"),
+        ("scale", "-Infinity"),
+    ],
 )
 def test_parse_invalid(key: str, text: str) -> None:
     with pytest.raises(SchemaError):
