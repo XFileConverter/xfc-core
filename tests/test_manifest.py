@@ -249,6 +249,36 @@ def test_from_dict_raises(tmp_path: Path) -> None:
         manifest.load_manifest(tmp_path / "nope")
 
 
+@pytest.mark.parametrize(
+    ("data", "where"),
+    [
+        ({"project": {"name": "x"}, "tool": "xfc"}, "tool"),
+        ({"project": {"name": "x"}, "tool": {"xfc": []}}, "tool.xfc"),
+        ({"project": {"name": "x", "dynamic": "version"}, "tool": {"xfc": {}}}, "project.dynamic"),
+    ],
+)
+def test_badly_shaped_tables(data: dict, where: str) -> None:
+    assert where in {p.where for p in manifest.validate_data(data) if p.level == "error"}
+    with pytest.raises(ManifestError):
+        Manifest.from_dict(data)
+
+
+def test_load_manifest_wraps_unexpected_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "pyproject.toml").write_text('tool = "xfc"\n[project]\nname = "x"\n')
+    with pytest.raises(ManifestError, match="tool"):
+        manifest.load_manifest(tmp_path)
+    (tmp_path / "pyproject.toml").write_text(CONVERTER)
+
+    def boom(data: object) -> None:
+        raise KeyError("hex")
+
+    monkeypatch.setattr(manifest, "_build", boom)
+    with pytest.raises(ManifestError, match="KeyError"):
+        manifest.load_manifest(tmp_path)
+
+
 def test_from_json() -> None:
     data = tomllib.loads(CONVERTER)
     normalized = {

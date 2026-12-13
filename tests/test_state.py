@@ -125,9 +125,11 @@ def test_module_set(root: Root, tmp_path: Path) -> None:
     )
     broken = install(root, manifest_data("conv.broken"))
     (broken / "pyproject.toml").write_text("not toml [")
+    odd = install(root, manifest_data("conv.odd"))
+    (odd / "pyproject.toml").write_text('tool = "xfc"\n[project]\ndynamic = "version"\n')
     ms = ModuleSet.load(Snapshot.from_installed(root))
     assert set(ms.modules) == {"fmt.raster", "conv.demo"}
-    assert "conv.broken" in ms.problems
+    assert "conv.broken" in ms.problems and "conv.odd" in ms.problems
     with pytest.raises(StateError, match="broken"):
         ms.get("conv.broken")
     assert [m.id for m in ms.shared_requirements("conv.demo")] == ["fmt.raster"]

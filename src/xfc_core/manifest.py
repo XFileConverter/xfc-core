@@ -227,7 +227,8 @@ class Manifest:
         """Build from a parsed ``pyproject.toml``. Raises ``ManifestError`` if it is invalid."""
         problems = [p for p in validate_data(data) if p.level == "error"]
         if problems:
-            ident = data.get("tool", {}).get("xfc", {}).get("id", "?")
+            xfc = _table(_table(data.get("tool")).get("xfc"))
+            ident = xfc.get("id", "?")
             raise ManifestError(f"invalid manifest for {ident}", problems)
         return _build(data)
 
@@ -259,7 +260,18 @@ def load_manifest(module_dir: Path) -> Manifest:
         raise ManifestError(f"{path} not found") from None
     except tomllib.TOMLDecodeError as e:
         raise ManifestError(f"{path}: invalid TOML: {e}") from None
-    return Manifest.from_dict(data)
+    except OSError as e:
+        raise ManifestError(f"can't read {path}: {e}") from None
+    try:
+        return Manifest.from_dict(data)
+    except ManifestError:
+        raise
+    except Exception as e:  # noqa: BLE001 - a shape validation missed; still one bad module
+        raise ManifestError(f"{path}: invalid manifest ({type(e).__name__}: {e})") from e
+
+
+def _table(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
 
 
 def _build(data: Mapping[str, Any]) -> Manifest:
@@ -422,10 +434,14 @@ def validate_data(
     """Validate a parsed pyproject. With ``root``, also check the package exists on disk."""
     c = _Checker()
     project = data.get("project")
-    xfc = data.get("tool", {}).get("xfc")
+    tool = data.get("tool")
     if not isinstance(project, dict):
         c.error("project", "missing [project] table")
         return c.problems
+    if tool is not None and not isinstance(tool, dict):
+        c.error("tool", f"expected a table, got {type(tool).__name__}")
+        return c.problems
+    xfc = (tool or {}).get("xfc")
     if not isinstance(xfc, dict):
         c.error("tool.xfc", "missing [tool.xfc] table")
         return c.problems
@@ -466,7 +482,8 @@ def validate_data(
 
 def _check_project(c: _Checker, project: dict[str, Any]) -> None:
     version = project.get("version")
-    if "version" in project.get("dynamic", []):
+    dynamic = project.get("dynamic", [])
+    if c.typed(dynamic, list, "project.dynamic") and "version" in dynamic:
         c.error("project.version", "must be static (the release tag is checked against it)")
     elif not isinstance(version, str) or not VERSION_RE.match(version):
         c.error("project.version", f"{version!r} is not MAJOR.MINOR.PATCH[a|b|rcN]")
