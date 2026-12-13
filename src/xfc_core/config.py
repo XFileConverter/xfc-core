@@ -6,6 +6,9 @@ The file holds ``schema-version`` plus the values the user set. When a module ra
 (a function in the module's top-level package) converts the stored values the first time the new
 version loads them. Other programs that read a module's settings first let the module migrate
 them in its own process (``migrate_in_module``).
+
+``path`` settings inside the root are stored relative to it, so a moved root keeps them; loaded
+settings hold absolute paths (DESIGN.md §4).
 """
 
 from __future__ import annotations
@@ -79,9 +82,9 @@ def load_config(
         values = _validate_lenient(schema, stored, manifest.id)
         save_config(root, manifest, values)
         log.info("config of %s migrated from schema %s to %s", manifest.id, version, current)
-        return values
+        return _load_paths(root, schema, values)
     try:
-        return schema.validate(stored, allow_unknown=True)
+        return _load_paths(root, schema, schema.validate(stored, allow_unknown=True))
     except SchemaError as e:
         raise ConfigError(f"{path}: {e}") from None
 
@@ -131,14 +134,40 @@ def _validate_lenient(schema: Schema, values: Mapping[str, Any], module_id: str)
     return out
 
 
+def _path_fields(schema: Schema) -> list[str]:
+    return [name for name, f in schema.fields.items() if f.type == "path"]
+
+
+def _store_path(root: Root, value: str) -> str:
+    """How a ``path`` setting is stored: relative to the root when it is inside it (so the root
+    stays portable), else as given. Relative values already mean "relative to the root"."""
+    p = Path(value)
+    if not value or not p.is_absolute():
+        return value
+    if not p.resolve().is_relative_to(root.path):
+        return value
+    return root.relative(p)
+
+
+def _load_paths(root: Root, schema: Schema, values: dict[str, Any]) -> dict[str, Any]:
+    """Stored ``path`` settings as absolute paths (relative ones are relative to the root)."""
+    for name in _path_fields(schema):
+        if values.get(name):
+            values[name] = str(root.resolve(values[name]))
+    return values
+
+
 def save_config(root: Root, manifest: Manifest, values: Mapping[str, Any]) -> None:
     """Validate and store ``values``. Only values that differ from the default are written, so
-    a changed default in a later version applies to everyone who never touched the setting."""
+    a changed default in a later version applies to everyone who never touched the setting.
+    ``path`` values inside the root are stored relative to it."""
     schema, current = _schema(manifest)
     try:
         full = schema.validate(values)
     except SchemaError as e:
         raise ConfigError(f"{manifest.id}: {e}") from None
+    for name in _path_fields(schema):
+        full[name] = _store_path(root, full[name])
     defaults = schema.defaults()
     changed = {k: v for k, v in full.items() if v != defaults[k]}
     atomic_write(root.config_file(manifest.id), tomlw.dumps({VERSION_KEY: current, **changed}))
@@ -157,12 +186,16 @@ def _load_current(root: Root, manifest: Manifest) -> dict[str, Any]:
 
 
 def set_value(root: Root, manifest: Manifest, key: str, text: str) -> Any:
-    """``xfc config set <module> <key> <text>``: parse, validate, store. Returns the value."""
+    """``xfc config set <module> <key> <text>``: parse, validate, store. Returns the value.
+    A relative ``path`` is taken relative to the current working directory (the one the user
+    typed it in); it is stored relative to the root when it is inside it."""
     schema, _ = _schema(manifest)
     try:
         value = schema.parse(key, text)
     except SchemaError as e:
         raise ConfigError(f"{manifest.id}: {e}") from None
+    if schema.fields[key].type == "path" and value:
+        value = str(Path(value).absolute())
     values = _load_current(root, manifest)
     values[key] = value
     save_config(root, manifest, values)

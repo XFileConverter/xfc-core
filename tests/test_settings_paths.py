@@ -165,3 +165,34 @@ def test_set_value_refuses_unmigrated_settings(root: Root) -> None:
     assert root.config_file("conv.mig").read_text() == old
     root.config_file("conv.mig").write_text("schema-version = 2\n")
     assert config.set_value(root, manifest, "quality", "80") == 80
+
+
+def test_path_settings_are_stored_relative_to_the_root(
+    root: Root, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fields = {
+        "out": {"type": "path", "default": "", "label": "Output"},
+        "cache": {"type": "path", "default": "cache/x", "label": "Cache"},
+    }
+    data = manifest_data("conv.paths", config={"schema-version": 1, "fields": fields})
+    manifest = load_manifest(install(root, data))
+    assert config.load_config(root, manifest) == {"out": "", "cache": str(root.path / "cache/x")}
+
+    inside = root.path / "data" / "out"
+    assert config.set_value(root, manifest, "out", str(inside)) == str(inside)
+    stored = tomllib.loads(root.config_file("conv.paths").read_text())
+    assert stored == {"schema-version": 1, "out": "data/out"}  # the default isn't written
+    assert config.load_config(root, manifest)["out"] == str(inside)
+
+    outside = tmp_path / "elsewhere"
+    config.set_value(root, manifest, "out", str(outside))
+    assert tomllib.loads(root.config_file("conv.paths").read_text())["out"] == str(outside)
+    assert config.load_config(root, manifest)["out"] == str(outside)
+
+    monkeypatch.chdir(root.path / "config")  # typed relative to the working directory
+    config.set_value(root, manifest, "out", "../data/rel")
+    assert tomllib.loads(root.config_file("conv.paths").read_text())["out"] == "data/rel"
+
+    moved = Root(tmp_path / "moved")  # a portable root, moved
+    root.path.rename(moved.path)
+    assert config.load_config(moved, manifest)["out"] == str(moved.path / "data/rel")
