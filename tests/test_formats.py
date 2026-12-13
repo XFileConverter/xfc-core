@@ -186,6 +186,11 @@ def test_detect_failures(tmp_path: Path) -> None:
         detect_bytes(b"", "x.unknown", c)
     with pytest.raises(DetectionError, match="can't read"):
         detect(tmp_path / "missing.png", c)
+    with pytest.raises(DetectionError, match="can't read"):
+        detect(tmp_path / "missing.png", c, hint="png")  # also when the format is given
+    with pytest.raises(DetectionError, match="can't read"):
+        detect(tmp_path, c, hint="png")  # a directory
+    (tmp_path / "x").write_bytes(b"x")
     with pytest.raises(DetectionError, match="internal"):
         detect(tmp_path / "x", c, hint="xfc/raster")
 

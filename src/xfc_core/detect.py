@@ -32,10 +32,11 @@ def _extensions(name: str) -> list[str]:
 def detect(path: Path, catalog: Catalog, hint: str | None = None) -> Detection:
     """Detect the format of the file at ``path``. ``hint`` (e.g. from ``--from``) wins."""
     path = Path(path)
-    if hint is not None:
-        return _from_hint(hint, catalog)
     try:
+        # opened even with a hint: a missing or unreadable input is reported here, clearly
         with path.open("rb") as f:
+            if hint is not None:
+                return _from_hint(hint, catalog)
             head = f.read(max(catalog.head_size, 1))  # 1: tell an empty file from no magic
     except OSError as e:
         raise DetectionError(f"can't read {path}: {e.strerror or e}") from None
