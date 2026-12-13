@@ -193,6 +193,7 @@ def test_path_settings_are_stored_relative_to_the_root(
     config.set_value(root, manifest, "out", "../data/rel")
     assert tomllib.loads(root.config_file("conv.paths").read_text())["out"] == "data/rel"
 
+    monkeypatch.chdir(tmp_path)  # Windows can't rename the working directory
     moved = Root(tmp_path / "moved")  # a portable root, moved
     root.path.rename(moved.path)
     assert config.load_config(moved, manifest)["out"] == str(moved.path / "data/rel")
