@@ -40,6 +40,16 @@ from .state import Snapshot
 
 log = logging.getLogger("xfc.core.engine")
 
+_SNAPSHOT = ".snapshot.json"  # state/instances/<pid>-<token>.snapshot.json, one per engine
+OWNERLESS_GRACE = 60.0  # seconds before a job dir without an owner file counts as stale
+
+
+def _age(path: Path) -> float:
+    try:
+        return time.time() - path.stat().st_mtime
+    except OSError:
+        return OWNERLESS_GRACE
+
 
 @dataclass(frozen=True)
 class ProgressEvent:
@@ -93,7 +103,7 @@ class Engine:
         self.modules = ModuleSet.load(self.snapshot)
         token = secrets.token_hex(4)
         self.snapshot_file = self.snapshot.write(
-            root.instances_dir / f"{os.getpid()}-{token}.snapshot.json"
+            root.instances_dir / f"{os.getpid()}-{token}{_SNAPSHOT}"
         )
         self.pool = WorkerPool(root, self.snapshot_file, python)
         self._probes: dict[str, Availability] = {}
@@ -122,7 +132,12 @@ class Engine:
     # ---- jobs dir -----------------------------------------------------------------------
 
     def cleanup_stale_jobs(self) -> int:
-        """Delete job dirs whose owner process is gone (after a crash). Returns how many."""
+        """Delete job dirs whose owner process is gone (after a crash), and the snapshot files
+        of engines in processes that are gone. Returns how many job dirs were removed.
+
+        A dir without a readable owner file is only removed once it is older than
+        ``OWNERLESS_GRACE``: another process may be creating it right now."""
+        self._cleanup_stale_snapshots()
         removed = 0
         if not self.root.jobs_dir.is_dir():
             return 0
@@ -133,15 +148,36 @@ class Engine:
                 pid = 0
             if pid == os.getpid() or (pid and pid_alive(pid)):
                 continue
+            if not pid and _age(d) < OWNERLESS_GRACE:
+                continue
             shutil.rmtree(d, ignore_errors=True)
             removed += 1
         return removed
 
+    def _cleanup_stale_snapshots(self) -> None:
+        if not self.root.instances_dir.is_dir():
+            return
+        for f in self.root.instances_dir.glob("*" + _SNAPSHOT):
+            try:
+                pid = int(f.name.partition("-")[0])
+            except ValueError:
+                continue
+            if pid != os.getpid() and not pid_alive(pid):
+                f.unlink(missing_ok=True)
+
     def _new_job_dir(self) -> Path:
         job_id = time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(4)
         d = self.root.jobs_dir / job_id
-        d.mkdir(parents=True)
-        (d / "owner").write_text(str(os.getpid()))
+        # created under a temporary name and renamed once it has its owner, so other
+        # processes' cleanup never sees it without one
+        tmp = self.root.jobs_dir / f".{job_id}.new"
+        tmp.mkdir(parents=True)
+        try:
+            (tmp / "owner").write_text(str(os.getpid()))
+            tmp.rename(d)
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
         return d
 
     # ---- probing and planning -----------------------------------------------------------

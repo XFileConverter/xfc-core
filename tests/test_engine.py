@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -175,8 +176,21 @@ def test_stale_jobs_and_snapshot_file(tmp_path: Path) -> None:
         d.mkdir(parents=True)
     (dead / "owner").write_text("999999999")
     (mine / "owner").write_text(str(os.getpid()))
+    old = time.time() - 3600
+    os.utime(junk, (old, old))
+    young = root.jobs_dir / "young"  # another process is creating it right now
+    young.mkdir()
+    root.instances_dir.mkdir(parents=True, exist_ok=True)
+    dead_snap = root.instances_dir / "999999999-abcd.snapshot.json"
+    dead_snap.write_text("{}")
+    live_snap = root.instances_dir / f"{os.getppid()}-abcd.snapshot.json"
+    live_snap.write_text("{}")
     e = Engine(root, Snapshot.from_installed(root))
-    assert not dead.exists() and not junk.exists() and mine.exists()
+    assert not dead.exists() and not junk.exists() and mine.exists() and young.exists()
+    assert not dead_snap.exists() and live_snap.exists()
+    assert not [d for d in root.jobs_dir.iterdir() if d.name.startswith(".")]
+    job = e._new_job_dir()
+    assert (job / "owner").read_text() == str(os.getpid())
     snap = e.snapshot_file
     assert snap.is_file()
     e.close()
