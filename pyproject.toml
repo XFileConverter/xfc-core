@@ -15,6 +15,7 @@ Repository = "https://github.com/XFileConverter/xfc-core"
 [dependency-groups]
 dev = [
     "pytest>=8",
+    "ruff>=0.17",
 ]
 
 [build-system]
