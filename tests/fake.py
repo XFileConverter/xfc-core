@@ -2,7 +2,8 @@
 
 - ``fmt.blob`` defines the internal format ``xfc/blob`` (class ``Blob``: text in one buffer).
 - ``conv.fake`` converts text/x-a → text/x-b ("BB:" + upper-case), also through ``xfc/blob``.
-  Its ``mode`` option picks a behaviour: ok, fail, crash, print, slow, hang, multi, empty, wrong.
+  Its ``mode`` option picks a behaviour: ok, fail, crash, print, slow, hang, multi, empty, wrong,
+  relative (reports its output relative to the working directory).
 - ``conv.other`` decodes text/x-c → xfc/blob, so routes c → b cross modules.
 """
 
@@ -21,7 +22,18 @@ MODE = {
     "mode": {
         "type": "enum",
         "default": "ok",
-        "choices": ["ok", "fail", "crash", "print", "slow", "hang", "multi", "empty", "wrong"],
+        "choices": [
+            "ok",
+            "fail",
+            "crash",
+            "print",
+            "slow",
+            "hang",
+            "multi",
+            "empty",
+            "wrong",
+            "relative",
+        ],
         "label": "Behaviour",
     }
 }
@@ -90,6 +102,8 @@ class Plugin(Converter):
             extra = job.output_dir / "page2.b"
             extra.write_text("BB:PAGE 2")
             return Result(outputs=[job.output, extra], warnings=["two pages"])
+        if mode == "relative":
+            return Result(outputs=[Path(os.path.relpath(job.output))])
         return Result(warnings=["fake warning"] if text == "warn" else [])
 """
 

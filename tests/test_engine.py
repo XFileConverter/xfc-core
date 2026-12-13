@@ -106,6 +106,16 @@ def test_multi_output(engine: Engine, src: Path, tmp_path: Path) -> None:
     assert report.warnings == ["two pages"]
 
 
+def test_relative_outputs_of_a_converter(
+    engine: Engine, src: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the worker runs in the root; the reported relative path must not mean the host's cwd
+    monkeypatch.chdir(tmp_path)
+    report = engine.convert(src, B, tmp_path / "rel.b", options={"mode": "relative"})
+    assert report.outputs == [tmp_path / "rel.b"]
+    assert (tmp_path / "rel.b").read_text() == "BB:AA HELLO"
+
+
 def test_multi_output_with_existing_dest(engine: Engine, src: Path, tmp_path: Path) -> None:
     dest = tmp_path / "pages.b"
     dest.write_text("keep")

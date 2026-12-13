@@ -226,7 +226,8 @@ class Worker:
                     )
                 if len(outputs) > 1 and i < len(steps) - 1:
                     raise ValueError("only the last step of a route may produce several files")
-                result.outputs = [Path(p) for p in outputs]
+                # absolute: relative paths mean the worker's working directory, not the host's
+                result.outputs = [Path(p).absolute() for p in outputs]
                 current = result.outputs[0]
 
         last = steps[-1]
