@@ -234,6 +234,23 @@ def test_broken_converter_entry(tmp_path: Path) -> None:
         w.stop()
 
 
+def test_start_timeout_kills_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, _ = make_root(tmp_path)
+    install(
+        root,
+        manifest_data("conv.slow"),
+        files={"__init__.py": "import time\ntime.sleep(60)\n", "plugin.py": ""},
+    )
+    snap = Snapshot.from_installed(root).write(root.state_dir / "s.json")
+    modules = ModuleSet.load(Snapshot.read(root, snap))
+    monkeypatch.setattr(host, "START_TIMEOUT", 0.5)
+    w = WorkerHandle(modules.get("conv.slow"), root, snap)
+    with pytest.raises(WorkerCrashed, match="timed out"):
+        w.start()
+    assert w.proc is not None and w.proc.poll() is not None  # not left running
+    w.stop()
+
+
 ENTRY_CODE = """
 import json, os, sys
 from pathlib import Path

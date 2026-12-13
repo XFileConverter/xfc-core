@@ -89,18 +89,20 @@ class WorkerHandle:
         threading.Thread(
             target=self._read_stderr, daemon=True, name=f"xfc-err-{self.module.id}"
         ).start()
-        msg = self._next(START_TIMEOUT)
-        if msg is None:
-            raise self._crashed()
-        if msg.get("type") != P.READY:
-            self.kill()
-            raise ProtocolError(f"worker for {self.module.ref} did not start: {msg!r}")
-        if msg.get("protocol") != PROTOCOL_VERSION:
-            self.kill()
-            raise ProtocolError(
-                f"worker for {self.module.ref} speaks protocol {msg.get('protocol')}, "
-                f"this host speaks {PROTOCOL_VERSION}"
-            )
+        try:
+            msg = self._next(START_TIMEOUT)
+            if msg is None:
+                raise self._crashed()
+            if msg.get("type") != P.READY:
+                raise ProtocolError(f"worker for {self.module.ref} did not start: {msg!r}")
+            if msg.get("protocol") != PROTOCOL_VERSION:
+                raise ProtocolError(
+                    f"worker for {self.module.ref} speaks protocol {msg.get('protocol')}, "
+                    f"this host speaks {PROTOCOL_VERSION}"
+                )
+        except BaseException:
+            self.kill()  # a worker that didn't start (or timed out starting) is not left behind
+            raise
         self.info = msg
 
     def _read_stdout(self) -> None:
