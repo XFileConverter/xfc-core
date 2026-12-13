@@ -5,6 +5,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from helpers import manifest_data
 
 from xfc_core import manifest
 from xfc_core.errors import ManifestError
@@ -277,6 +278,26 @@ def test_load_manifest_wraps_unexpected_errors(
     monkeypatch.setattr(manifest, "_build", boom)
     with pytest.raises(ManifestError, match="KeyError"):
         manifest.load_manifest(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("name", "ok"),
+    [
+        ("conv-pillow", False),
+        ("format-raster", False),
+        ("lib-util", False),
+        ("manager", False),
+        ("cli", True),
+        ("converter", True),
+        ("library", True),
+    ],
+)
+def test_entry_point_names_that_clash(name: str, ok: bool) -> None:
+    package = "xfc_" + name.replace("-", "_")
+    entry = {"entrypoint": {"launcher": "x", "target": f"{package}.main:run"}}
+    problems = manifest.validate_data(manifest_data(f"entry.{name}", extra=entry))
+    errors = [p for p in problems if p.level == "error" and p.where == "tool.xfc.id"]
+    assert not errors if ok else errors, problems
 
 
 def test_from_json() -> None:

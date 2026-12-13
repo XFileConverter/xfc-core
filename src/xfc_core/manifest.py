@@ -42,6 +42,11 @@ _NAMING = {
     "library": ("lib.", "xfc-lib-"),
 }
 _FIXED = {"core": ("xfc.core", "xfc-core"), "manager": ("xfc.manager", "xfc-manager")}
+# Entry point repos are xfc-<name>: names with another kind's repo prefix would clash with it
+# (entry.conv-pillow → xfc-conv-pillow).
+RESERVED_ENTRY_PREFIXES = tuple(
+    repo.removeprefix("xfc-") for kind, (_, repo) in _NAMING.items() if kind != "entrypoint"
+)
 
 # Entry point names that would collide with infrastructure repos (xfc-<name>).
 RESERVED_ENTRY_NAMES = frozenset(
@@ -529,8 +534,16 @@ def _check_identity(
             )
         return kind, ""
     repo, package = names
-    if kind == "entrypoint" and module_id.removeprefix("entry.") in RESERVED_ENTRY_NAMES:
-        c.error("tool.xfc.id", f"{module_id!r} collides with an infrastructure repo name")
+    if kind == "entrypoint":
+        name = module_id.removeprefix("entry.")
+        if name in RESERVED_ENTRY_NAMES:
+            c.error("tool.xfc.id", f"{module_id!r} collides with an infrastructure repo name")
+        elif clash := next((p for p in RESERVED_ENTRY_PREFIXES if name.startswith(p)), None):
+            c.error(
+                "tool.xfc.id",
+                f"{module_id!r}: entry point names can't start with {clash!r} "
+                f"(its repo {repo!r} would look like another kind's)",
+            )
     if project.get("name") != repo:
         c.error("project.name", f"must be {repo!r} for id {module_id!r}")
     if repo_name and repo_name != repo:
