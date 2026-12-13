@@ -57,8 +57,13 @@ class InstanceInfo:
     python: Path | None = None  # the interpreter it runs (a runtime gc must keep)
 
     def uses_path(self, directory: Path) -> bool:
-        """True if the instance's interpreter is inside ``directory``."""
-        return self.python is not None and self.python.is_relative_to(directory)
+        """True if the instance's interpreter is inside ``directory`` (compared with symlinked
+        directories resolved, as the interpreter's path is stored)."""
+        if self.python is None:
+            return False
+        return self.python.is_relative_to(directory) or self.python.is_relative_to(
+            os.path.realpath(directory)
+        )
 
     def uses(self, module_id: str, version: str) -> bool:
         return self.versions.get(module_id) == version
@@ -102,9 +107,11 @@ class Instance:
 
 
 def _stored_path(root: Root, path: Path) -> str:
-    """Relative to the root when inside it, else absolute; symlinks are kept as named (a
-    runtime's ``bin/python3`` is one), so the path stays inside the runtime dir it belongs to."""
-    path = Path(os.path.abspath(path))
+    """Relative to the root when inside it, else absolute. The directories are resolved like
+    ``Root.path`` (a root reached through a symlink is still recognised), but the file itself is
+    kept as named (a runtime's ``bin/python3`` is a symlink), so the path stays inside the
+    runtime dir it belongs to."""
+    path = Path(os.path.realpath(os.path.abspath(path.parent))) / path.name
     if path.is_relative_to(root.path):
         return Path(os.path.relpath(path, root.path)).as_posix()
     return str(path)

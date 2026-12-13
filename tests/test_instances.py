@@ -107,14 +107,35 @@ def test_register_and_close(root: Root) -> None:
     info = found[0]
     assert info.pid == os.getpid() and info.module == "entry.cli"
     assert info.uses("conv.x", "1.2.0") and not info.uses("conv.x", "1.0.0")
-    assert info.python == Path(os.path.abspath(sys.executable))
-    assert info.uses_path(Path(os.path.abspath(sys.executable)).parent)
+    exe = Path(os.path.abspath(sys.executable))
+    assert info.python == Path(os.path.realpath(exe.parent)) / exe.name
+    assert info.uses_path(exe.parent)
     assert not info.uses_path(root.path)
     assert others_running(root) == []  # the caller itself doesn't count
     inst.close()
     inst.close()
     assert live_instances(root) == []
     assert list(root.instances_dir.iterdir()) == []
+
+
+def test_root_through_symlink(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = Root(tmp_path / "real")
+    runtime = real.runtime_dir / "3.13.1"
+    (runtime / "bin").mkdir(parents=True)
+    (runtime / "bin" / "python3").symlink_to(sys.executable)
+    (tmp_path / "link").symlink_to(real.path)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "link/runtime/3.13.1/bin/python3"))
+    inst = register(Root(tmp_path / "link"), Snapshot.from_installed(real), "entry.cli")
+    try:
+        data = json.loads(inst.json_file.read_text())
+        assert data["python"] == "runtime/3.13.1/bin/python3"  # stored relative to the root
+        (info,) = live_instances(real)
+        assert info.python == runtime / "bin" / "python3"
+        assert info.uses_path(runtime)
+        assert info.uses_path(tmp_path / "link" / "runtime" / "3.13.1")
+        assert not info.uses_path(real.runtime_dir / "3.12.0")
+    finally:
+        inst.close()
 
 
 LAUNCHER_HOLDER = """
