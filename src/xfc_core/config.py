@@ -144,6 +144,18 @@ def save_config(root: Root, manifest: Manifest, values: Mapping[str, Any]) -> No
     atomic_write(root.config_file(manifest.id), tomlw.dumps({VERSION_KEY: current, **changed}))
 
 
+def _load_current(root: Root, manifest: Manifest) -> dict[str, Any]:
+    """``load_config`` for programs that can't import the module's ``migrate_config`` hook:
+    refuses settings that still need migrating, instead of migrating them without the hook
+    (which would drop the values the hook would have converted)."""
+    if needs_migration(root, manifest):
+        raise ConfigError(
+            f"the settings of {manifest.id} were stored by an older config schema; "
+            "migrate them in the module first (xfc_core.config.migrate_in_module)"
+        )
+    return load_config(root, manifest)
+
+
 def set_value(root: Root, manifest: Manifest, key: str, text: str) -> Any:
     """``xfc config set <module> <key> <text>``: parse, validate, store. Returns the value."""
     schema, _ = _schema(manifest)
@@ -151,7 +163,7 @@ def set_value(root: Root, manifest: Manifest, key: str, text: str) -> Any:
         value = schema.parse(key, text)
     except SchemaError as e:
         raise ConfigError(f"{manifest.id}: {e}") from None
-    values = load_config(root, manifest)
+    values = _load_current(root, manifest)
     values[key] = value
     save_config(root, manifest, values)
     return value
@@ -162,7 +174,7 @@ def reset_value(root: Root, manifest: Manifest, key: str | None = None) -> None:
     schema, _ = _schema(manifest)
     if key is not None and key not in schema:
         raise ConfigError(f"{manifest.id}: unknown setting {key!r}")
-    values = load_config(root, manifest)
+    values = _load_current(root, manifest)
     if key is None:
         values = schema.defaults()
     else:

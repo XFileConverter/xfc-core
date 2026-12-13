@@ -397,3 +397,25 @@ def test_entry_import_failure_is_a_crash(root: Root) -> None:
     )
     assert proc.returncode == boot.EXIT_CRASH
     assert "no_such_module_xyz" in proc.stderr
+
+
+def test_entry_broken_package_is_a_crash(root: Root) -> None:
+    data = manifest_data(
+        "entry.badinit", extra={"entrypoint": {"launcher": "b", "target": "xfc_badinit.main:run"}}
+    )
+    install(
+        root,
+        data,
+        files={"__init__.py": "raise RuntimeError('broken init')\n", "main.py": CRASHY},
+    )
+    proc = subprocess.run(
+        boot.command(root.runtime_python(), "entry", "entry.badinit@1.0.0", ["0"]),
+        env=_env(root),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == boot.EXIT_CRASH, proc.stderr
+    assert "RuntimeError: broken init" in proc.stderr
+    assert "broken init" in (root.logs_dir / "entry.badinit.log").read_text()
+    assert list(root.instances_dir.iterdir()) == []

@@ -85,9 +85,18 @@ def _setup_logging(mode: str, root, module_id: str) -> None:  # type: ignore[no-
 
 
 def _migrate_hook(package: str):  # type: ignore[no-untyped-def]
+    """The package's ``migrate_config`` hook, or None when it has none.
+
+    Only a package that doesn't exist at all counts as "no hook". Any other import failure (a
+    broken ``__init__``, a missing dependency of it) propagates: settings loaded without the
+    hook would be migrated leniently and lose the values the hook would have converted."""
+    import importlib
+
     try:
-        mod = __import__(package)
-    except ImportError:
+        mod = importlib.import_module(package)
+    except ModuleNotFoundError as e:
+        if e.name != package:
+            raise
         return None
     return getattr(mod, "migrate_config", None)
 
@@ -119,13 +128,13 @@ def main(argv: list[str] | None = None) -> None:
         setup_paths(module, modules)
         _setup_logging(mode, root, module_id)
         manifest = module.manifest
-        ctx = ModuleContext(root, manifest, _migrate_hook(manifest.package))
 
         if mode == "worker":
             from .worker import serve
 
             if manifest.kind != "converter":
                 raise XfcError(f"{module_id} is a {manifest.kind} module, not a converter")
+            ctx = ModuleContext(root, manifest, _migrate_hook(manifest.package))
             format_api = {f.id: f.api for f in modules.catalog if f.internal and f.api}
             sys.exit(serve(ctx, manifest, format_api))
 
@@ -135,7 +144,7 @@ def main(argv: list[str] | None = None) -> None:
         if mode == "config":
             from .config import load_config
 
-            load_config(root, manifest, ctx.migrate)
+            load_config(root, manifest, _migrate_hook(manifest.package))
             sys.exit(0)
 
         if manifest.entrypoint is None:
@@ -145,6 +154,7 @@ def main(argv: list[str] | None = None) -> None:
         instance = register(root, snapshot, module_id)  # noqa: F841 - held until exit
         sys.argv = [manifest.entrypoint.launcher, *rest]
         try:
+            # imports the package too: a failure in its __init__ is a crash of the entry point
             target = import_object(manifest.entrypoint.target)
             code = target(rest)
         except (XfcError, SystemExit, KeyboardInterrupt):

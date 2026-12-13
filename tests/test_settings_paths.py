@@ -116,3 +116,52 @@ def test_shared_module_venvs_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
     assert xfc_dep_shared.WHO == "shared"
     assert xfc_dep_both.WHO == "own"  # the module's own environment wins
+
+
+def test_migrate_hook_lookup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, text in (
+        ("xfc_hook_none", "X = 1\n"),
+        ("xfc_hook_some", "def migrate_config(old, v):\n    return old\n"),
+        ("xfc_hook_broken", "import no_such_dependency_xyz\n"),
+    ):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "__init__.py").write_text(text)
+        sys.modules.pop(name, None)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    assert boot._migrate_hook("xfc_hook_missing_xyz") is None  # no package: no hook
+    assert boot._migrate_hook("xfc_hook_none") is None
+    assert callable(boot._migrate_hook("xfc_hook_some"))
+    with pytest.raises(ModuleNotFoundError, match="no_such_dependency_xyz"):
+        boot._migrate_hook("xfc_hook_broken")  # a broken package is not "no hook"
+
+
+def test_config_mode_fails_when_package_is_broken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Root(tmp_path / "root")
+    fields = {"quality": {"type": "int", "default": 90, "label": "Quality"}}
+    data = manifest_data("conv.mig", config={"schema-version": 2, "fields": fields})
+    broken = HOOK + "\nimport no_such_dependency_xyz\n"
+    manifest = load_manifest(install(root, data, files={"__init__.py": broken}))
+    root.config_dir.mkdir(parents=True)
+    old = "schema-version = 1\nlevel = 5\n"
+    root.config_file("conv.mig").write_text(old)
+    monkeypatch.delenv("XFC_SNAPSHOT", raising=False)
+    with pytest.raises(ConfigError, match="no_such_dependency_xyz"):
+        config.migrate_in_module(root, manifest, Path(sys.executable))
+    assert root.config_file("conv.mig").read_text() == old  # not migrated without the hook
+
+
+def test_set_value_refuses_unmigrated_settings(root: Root) -> None:
+    fields = {"quality": {"type": "int", "default": 90, "label": "Quality"}}
+    data = manifest_data("conv.mig", config={"schema-version": 2, "fields": fields})
+    manifest = load_manifest(install(root, data))
+    old = "schema-version = 1\nlevel = 5\n"
+    root.config_file("conv.mig").write_text(old)
+    with pytest.raises(ConfigError, match="older config schema"):
+        config.set_value(root, manifest, "quality", "80")
+    with pytest.raises(ConfigError, match="older config schema"):
+        config.reset_value(root, manifest)
+    assert root.config_file("conv.mig").read_text() == old
+    root.config_file("conv.mig").write_text("schema-version = 2\n")
+    assert config.set_value(root, manifest, "quality", "80") == 80
