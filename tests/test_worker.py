@@ -72,6 +72,24 @@ def test_protocol_roundtrip() -> None:
     assert buf.getvalue() == b'{"type":"y"}\n'
 
 
+def test_protocol_carries_undecodable_names() -> None:
+    name = os.fsdecode(b"\xff-na\xc5\xbcwa.png") if os.name == "posix" else "\udcff.png"
+    msg = {"type": "run", "path": f"/tmp/{name}"}
+    line = P.encode(msg)
+    assert line.isascii() and P.decode(line) == msg
+    with pytest.raises(ProtocolError, match="can't encode a 'run' message"):
+        P.encode({"type": "run", "path": Path("x")})
+
+
+def test_unencodable_request_is_a_clear_error(env) -> None:  # type: ignore[no-untyped-def]
+    root, modules, pool, tmp = env
+    w = pool.get(modules.get("conv.fake"))
+    with pytest.raises(ProtocolError, match="can't encode"):
+        w.run({"steps": [], "input": {"path": Path("x")}})
+    assert w.alive  # the worker is untouched and still usable
+    assert w.probe().ok
+
+
 def test_progress_throttle_and_cancel() -> None:
     seen: list = []
     ev = threading.Event()

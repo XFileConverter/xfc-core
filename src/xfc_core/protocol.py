@@ -1,4 +1,4 @@
-"""Host ↔ worker protocol: one JSON object per line, UTF-8. See DESIGN.md §8.
+"""Host ↔ worker protocol: one JSON object per line (ASCII, so UTF-8 too). See DESIGN.md §8.
 
 Worker → host: ``ready``, ``availability``, ``progress``, ``result``, ``error``.
 Host → worker: ``probe``, ``run``, ``cancel``, ``shutdown``.
@@ -27,7 +27,15 @@ SHUTDOWN = "shutdown"
 
 
 def encode(msg: dict[str, Any]) -> bytes:
-    return (json.dumps(msg, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
+    """One protocol line. Non-ASCII characters are sent as JSON ``\\u`` escapes, so strings
+    that aren't valid Unicode round-trip too: a file name that isn't valid UTF-8 is a str with
+    lone surrogates (``os.fsdecode``), which UTF-8 can't encode but JSON escapes can carry.
+    Raises ``ProtocolError`` if the message can't be encoded."""
+    try:
+        text = json.dumps(msg, separators=(",", ":"), ensure_ascii=True)
+    except (TypeError, ValueError) as e:
+        raise ProtocolError(f"can't encode a {msg.get('type')!r} message: {e}") from None
+    return (text + "\n").encode("ascii")
 
 
 def decode(line: bytes) -> dict[str, Any]:
@@ -49,7 +57,10 @@ class Channel:
         self._lock = threading.Lock()
 
     def send(self, msg: dict[str, Any]) -> None:
-        data = encode(msg)
+        self.write(encode(msg))
+
+    def write(self, data: bytes) -> None:
+        """Send an already encoded message."""
         with self._lock:
             self._writer.write(data)
             self._writer.flush()

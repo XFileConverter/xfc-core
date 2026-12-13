@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -58,6 +59,16 @@ def test_relative_paths(engine: Engine, src: Path, monkeypatch: pytest.MonkeyPat
     report = engine.convert(Path(src.name), "text/x-b", Path("out-rel.b"))
     assert report.outputs == [src.parent / "out-rel.b"]
     assert (src.parent / "out-rel.b").exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="file names must be valid Unicode here")
+def test_file_name_not_valid_utf8(engine: Engine, tmp_path: Path) -> None:
+    src = tmp_path / os.fsdecode(b"\xff-na\xc5\xbcwa.a")
+    src.write_text("AA hello")
+    report = engine.convert(src, B)
+    out = tmp_path / os.fsdecode(b"\xff-na\xc5\xbcwa.b")
+    assert report.outputs == [out] and out.read_text() == "BB:AA HELLO"
+    assert os.fsencode(out.name) == b"\xff-na\xc5\xbcwa.b"
 
 
 def test_convert_across_modules(engine: Engine, tmp_path: Path) -> None:

@@ -185,8 +185,9 @@ class WorkerHandle:
     def _send(self, msg: dict[str, Any]) -> None:
         if not self.alive or self._channel is None:
             raise self._crashed()
+        data = P.encode(msg)  # ProtocolError if it can't be encoded: the worker is fine
         try:
-            self._channel.send(msg)
+            self._channel.write(data)
         except (OSError, ValueError):
             raise self._crashed() from None
 
