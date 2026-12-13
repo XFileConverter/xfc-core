@@ -106,6 +106,61 @@ def test_multi_output(engine: Engine, src: Path, tmp_path: Path) -> None:
     assert report.warnings == ["two pages"]
 
 
+def test_multi_output_with_existing_dest(engine: Engine, src: Path, tmp_path: Path) -> None:
+    dest = tmp_path / "pages.b"
+    dest.write_text("keep")
+    opts = {"options": {"mode": "multi"}, "via": ["conv.fake"]}
+    report = engine.convert(src, B, dest, **opts)  # type: ignore[arg-type]
+    assert [p.name for p in report.outputs] == ["pages-1.b", "pages-2.b"]
+    assert dest.read_text() == "keep"
+    with pytest.raises(OutputError, match="already exists"):
+        engine.convert(src, B, dest, **opts)  # type: ignore[arg-type]
+    single = tmp_path / "single.b"
+    single.write_text("keep")
+    with pytest.raises(OutputError, match="single.b already exists"):
+        engine.convert(src, B, single)
+    assert single.read_text() == "keep" and jobs(engine) == []
+
+
+def test_output_is_input_through_another_name(engine: Engine, src: Path) -> None:
+    # a hard link stands in for a differently-cased name on a case-insensitive filesystem
+    other = src.with_name("other.b")
+    os.link(src, other)
+    with pytest.raises(OutputError, match="replace the input"):
+        engine.convert(src, B, other, overwrite=True)
+    assert src.read_text() == "AA hello"
+
+
+def test_no_overwrite_publish_is_atomic(
+    engine: Engine, src: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dest = tmp_path / "race.b"
+    real_link = os.link
+
+    def racing_link(a: object, b: object) -> None:
+        dest.write_text("theirs")  # another process creates the output right now
+        real_link(a, b)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "link", racing_link)
+    with pytest.raises(OutputError, match="already exists"):
+        engine.convert(src, B, dest)
+    assert dest.read_text() == "theirs"
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".")] == []
+
+
+def test_no_overwrite_publish_without_hard_links(
+    engine: Engine, src: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_link(a: object, b: object) -> None:
+        raise PermissionError("hard links are not supported")
+
+    monkeypatch.setattr(os, "link", no_link)
+    dest = tmp_path / "nolink.b"
+    assert engine.convert(src, B, dest).outputs == [dest]
+    with pytest.raises(OutputError, match="already exists"):
+        engine.convert(src, B, dest)
+
+
 @pytest.mark.parametrize(("mode", "match"), [("empty", "empty"), ("wrong", "signature")])
 def test_output_validation(
     engine: Engine, src: Path, tmp_path: Path, mode: str, match: str

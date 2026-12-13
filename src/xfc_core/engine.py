@@ -307,9 +307,11 @@ class Engine:
 
         if dest is None or dest.is_dir():
             dest = self.default_output(src, target_fmt.id, dest)
-        if dest.exists() and not overwrite:
+        # a single output becomes dest, several become dest-1, dest-2, …; which one isn't known
+        # before the run, so refuse early only when both clash (_place checks the real paths)
+        if not overwrite and dest.exists() and _numbered(dest, 1).exists():
             raise OutputError(f"{dest} already exists (use overwrite to replace it)")
-        if dest.resolve() == src.resolve():
+        if _same_file(dest, src):
             raise OutputError("the output would replace the input")
 
         route = self.plan(detection.format, target_fmt.id, exclude=exclude, via=via)
@@ -319,7 +321,7 @@ class Engine:
         try:
             outputs, warnings = self._run_route(job, src, route, step_options, on_progress, cancel)
             check_outputs(self.catalog, outputs, route.steps[-1].target)
-            placed = self._place(outputs, dest, overwrite)
+            placed = self._place(outputs, dest, overwrite, src)
         finally:
             shutil.rmtree(job, ignore_errors=True)
         return ConversionReport(
@@ -403,29 +405,60 @@ class Engine:
             offset += len(run.steps)
         return outputs, warnings
 
-    def _place(self, outputs: list[Path], dest: Path, overwrite: bool) -> list[Path]:
+    def _place(
+        self, outputs: list[Path], dest: Path, overwrite: bool, src: Path | None = None
+    ) -> list[Path]:
         if len(outputs) == 1:
             targets = [dest]
         else:
-            targets = [
-                dest.with_name(f"{dest.stem}-{i}{dest.suffix}") for i in range(1, len(outputs) + 1)
-            ]
-            clash = [t for t in targets if t.exists()]
-            if clash and not overwrite:
-                raise OutputError(f"{clash[0]} already exists (use overwrite to replace it)")
+            targets = [_numbered(dest, i) for i in range(1, len(outputs) + 1)]
+        if src is not None and any(_same_file(t, src) for t in targets):
+            raise OutputError("the output would replace the input")
+        clash = [t for t in targets if t.exists()]
+        if clash and not overwrite:
+            raise OutputError(f"{clash[0]} already exists (use overwrite to replace it)")
         dest.parent.mkdir(parents=True, exist_ok=True)
         placed = []
         for out, final in zip(outputs, targets, strict=True):
             tmp = final.with_name(f".{final.name}.xfc-{secrets.token_hex(4)}.tmp")
             try:
                 shutil.move(out, tmp)  # a rename, or a copy across filesystems
-                if final.exists() and not overwrite:
-                    raise OutputError(f"{final} already exists (use overwrite to replace it)")
-                os.replace(tmp, final)
+                if overwrite:
+                    os.replace(tmp, final)
+                else:
+                    _publish_new(tmp, final)
             finally:
                 tmp.unlink(missing_ok=True)
             placed.append(final)
         return placed
+
+
+def _numbered(dest: Path, n: int) -> Path:
+    """``<stem>-<n><suffix>``: the name of the n-th of several outputs."""
+    return dest.with_name(f"{dest.stem}-{n}{dest.suffix}")
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    """True if ``a`` and ``b`` are the same file (also when only the case of the names differs
+    on a case-insensitive filesystem, or through a hard link)."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:  # one of them doesn't exist
+        return a.resolve() == b.resolve()
+
+
+def _publish_new(tmp: Path, final: Path) -> None:
+    """Give ``tmp`` the name ``final`` unless ``final`` exists. Atomic where the filesystem has
+    hard links (a link fails if the name is taken); elsewhere a check, then a rename. The caller
+    removes ``tmp``."""
+    try:
+        os.link(tmp, final)
+    except FileExistsError:
+        raise OutputError(f"{final} already exists (use overwrite to replace it)") from None
+    except OSError:  # no hard links on this filesystem
+        if final.exists():
+            raise OutputError(f"{final} already exists (use overwrite to replace it)") from None
+        os.replace(tmp, final)
 
 
 def check_outputs(catalog: Catalog, outputs: list[Path], target: str) -> None:
